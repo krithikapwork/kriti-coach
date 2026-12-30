@@ -18,7 +18,7 @@ async function run(name, { mic, along = false, loop = false, size, wantStatus, w
   let live = 0;
   if (mic) { await p.waitForFunction(() => /Your turn|Together/.test(document.getElementById('status').textContent), null, { timeout: 20000 }); await p.waitForTimeout(3800); if (shots) await p.screenshot({ path: `${shots}/live_${name}_playing.png` }); }
   // How much of the live curve is drawn as different (orange)?
-  const orange = mic ? await p.evaluate(() => { const c = document.getElementById('chart'), d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let o = 0, b = 0; for (let i = 0; i < d.length; i += 4) { if (d[i] === 255 && d[i + 1] === 165) o++; if (d[i] === 125 && d[i + 1] === 220) b++; } return o / (o + b); }) : 0;
+  const orange = mic && !['speaker', 'nobody'].includes(name) ? await p.evaluate(() => { const c = document.getElementById('chart'), d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let o = 0, b = 0; for (let i = 0; i < d.length; i += 4) { if (d[i] === 255 && d[i + 1] === 165) o++; if (d[i] === 125 && d[i + 1] === 220) b++; } return o / (o + b); }) : 0;
   await p.waitForFunction(() => document.getElementById('go').textContent === 'Start', null, { timeout: 45000 });
   const status = await p.textContent('#status'), notes = await p.$$eval('#notes li', (x) => x.map((e) => [...e.querySelectorAll('b, span span')].map((y) => y.textContent).join(': '))), names = await p.$$eval('#names button', (x) => x.map((e) => e.textContent)), wide = await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
   if (shots) await p.screenshot({ path: `${shots}/live_${name}.png` });
@@ -30,7 +30,7 @@ async function run(name, { mic, along = false, loop = false, size, wantStatus, w
   await p.click('#slower'); await p.click('#slower'); await p.reload(); await p.waitForFunction(() => document.getElementById('status').textContent === 'Ready');
   const rate = await p.textContent('#rate');
   await b.close();
-  const ok = wantStatus.test(status) && JSON.stringify(notes) === JSON.stringify(wantNotes) && !errors.length && wide && extra !== false && kept === '146.8' && rate === '80%' && (wantOrange === undefined || (wantOrange ? orange > 0.05 : orange < 0.05));
+  const ok = wantStatus.test(status) && JSON.stringify(notes) === JSON.stringify(wantNotes) && !errors.length && wide && extra !== false && kept === '146.8' && rate === '80%' && (wantOrange === undefined || (wantOrange ? orange > 0.03 : orange < 0.03));
   console.log(ok ? 'ok  ' : 'FAIL', name, JSON.stringify({ status, notes, names, errors, wide, kept, rate, orange: +orange.toFixed(2), extra }));
   return ok;
 }
@@ -41,11 +41,16 @@ async function run(name, { mic, along = false, loop = false, size, wantStatus, w
     await p.click('#hearMe'); await p.waitForTimeout(400); await p.click('#hearT'); await p.waitForTimeout(400);
     return (await p.textContent('#status')) !== 'Sound could not play.' && playing('teacher and me both play');
   };
-  const all = await Promise.all([
-    run('good', { wantOrange: false, mic: 'repeat_good', wantStatus: /^Matched, try 1/, wantNotes: [], after: both }),
-    run('mistakes', { size: { width: 390, height: 844 }, wantOrange: true, mic: 'repeat_bad', wantStatus: /^Try 1/, wantNotes: ['D2: Pull 2 reached N2, not Ṡ'], after: both }),
-    run('along', { mic: 'along_late', along: true, wantStatus: /^Matched, try 1/, wantNotes: [] }),
-    run('loop', { mic: 'loop', loop: true, wantStatus: /^Matched, try 2/, wantNotes: [], size: { width: 390, height: 844 } })
-  ]);
-  server.close(); process.exit(all.every(Boolean) ? 0 : 1);
+  const all = [
+    () => run('good', { wantOrange: false, mic: 'repeat_good', wantStatus: /^Matched, try 1/, wantNotes: [], after: both }),
+    () => run('mistakes', { size: { width: 390, height: 844 }, wantOrange: true, mic: 'repeat_bad', wantStatus: /^Try 1/, wantNotes: ['D2: Pull 2 reached N2, not Ṡ'], after: both }),
+    () => run('along', { mic: 'along_late', along: true, wantStatus: /^Matched, try 1/, wantNotes: [] }),
+    () => run('speaker', { mic: 'speaker', along: true, wantStatus: /hears the teacher/, wantNotes: [] }),
+    () => run('nobody', { mic: 'nobody', along: true, wantStatus: /^Nothing heard/, wantNotes: [] }),
+    () => run('loop', { mic: 'loop', loop: true, wantStatus: /^Matched, try 2/, wantNotes: [], size: { width: 390, height: 844 } })
+  ];
+  // Three at a time: the simulated microphones run in real time and slip on a busy computer.
+  const done = [];
+  for (let i = 0; i < all.length; i += 3) done.push(...await Promise.all(all.slice(i, i + 3).map((f) => f())));
+  server.close(); process.exit(done.every(Boolean) ? 0 : 1);
 })();

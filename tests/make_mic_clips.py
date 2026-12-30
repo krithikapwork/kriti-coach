@@ -18,7 +18,16 @@ def main(folder):
     save("teacher", render(DHA))
     save("repeat_good", rest(length + 1.5), good, rest(20))
     save("repeat_bad", rest(length + 1.5), bad, rest(20))
-    save("along_late", rest(2.1), good, rest(20))     # starts 0.3 s after the teacher's first note
+    # a real second player is never at exactly the teacher's pitch: 8 cents sharp
+    other = np.interp(np.arange(int(len(good) / 1.0046)) * 1.0046, np.arange(len(good)), good).astype(np.float32)
+    save("along_late", rest(2.1), other, rest(20))     # starts 0.3 s after the teacher's first note
+    # Nobody plays: the microphone only hears the teacher, from a small speaker in a room.
+    rng, t = np.random.default_rng(3), np.arange(int(0.4 * SR)) / SR
+    room = rng.standard_normal(len(t)) * np.exp(-6.9 * t / 0.35) * 0.035
+    room[0] = 1
+    heard = np.convolve(np.tanh(2 * render(DHA)), room).astype(np.float32)
+    save("speaker", rest(2.1), 0.3 * heard / np.abs(heard).max(), rest(20))
+    save("nobody", rest(40))
     save("loop", rest(length + 1.5), bad, rest(1 + 2.2 + length + 1.5), good, rest(20))
 
 

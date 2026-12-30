@@ -333,6 +333,84 @@
     return { results, tempo, samePhrase: bad < CFG.different * results.length, warp, studentStart: sa, teacherStart: ta, cents: sc };
   }
 
+  // ---- Is the microphone hearing the speaker? ----
+  // `played` is exactly what the page played and `mic` what was heard, sample for sample. A short filter that turns one
+  // into the other explains the speaker's sound, but not a second player: even on the same note their waves drift apart.
+  function fft(re, im) {
+    const n = re.length;
+    for (let i = 1, j = 0; i < n; i++) { let b = n >> 1; for (; j & b; b >>= 1) j ^= b; j ^= b; if (i < j) { let t = re[i]; re[i] = re[j]; re[j] = t; t = im[i]; im[i] = im[j]; im[j] = t; } }
+    for (let len = 2; len <= n; len <<= 1) {
+      const h = len >> 1, c = new Float64Array(h), s = new Float64Array(h);
+      for (let k = 0; k < h; k++) { c[k] = Math.cos(-2 * Math.PI * k / len); s[k] = Math.sin(-2 * Math.PI * k / len); }
+      for (let i = 0; i < n; i += len) for (let k = 0; k < h; k++) {
+        const a = i + k, b = a + h, x = re[b] * c[k] - im[b] * s[k], y = re[b] * s[k] + im[b] * c[k];
+        re[b] = re[a] - x; im[b] = im[a] - y; re[a] += x; im[a] += y;
+      }
+    }
+  }
+  // The speaker's sound always arrives with the same delay; a player's timing moves from note to note. So look for one
+  // delay that keeps coming back in separate pieces of the recording. Then `heard` is true, and calling the result
+  // gives the share (0 to 1) of the sound between two samples that came from the speaker.
+  function speakerShare(mic, played) {
+    const len = Math.min(mic.length, played.length), share = filterShare(mic, played), lead = Math.round(0.8 * SR);
+    share.heard = false; share.agree = 0;
+    if (len < SR) return share;
+    const size = Math.round(Math.min(1.5 * SR, len / 2)), parts = Math.max(5, Math.min(10, Math.floor(2 * len / size) - 1)), lags = [];
+    const level = (a) => { let s = 0; for (let i = a; i < a + size; i++) s += mic[i] ** 2; return s; };
+    const at = Array.from({ length: parts }, (_, i) => Math.floor(i * (len - size) / (parts - 1))), loud = at.map(level), top = maxOf(loud);
+    at.forEach((a, i) => {
+      if (loud[i] < top * 0.02) return;
+      const from = Math.max(0, a - lead), m = mic.slice(from, a + size);
+      m.fill(0, 0, a - from);      // what was played just before can still be arriving
+      lags.push(filterShare(m, played.subarray(from, a + size), { taps: 0 }).lag);
+    });
+    const same = maxOf(lags.map((a) => lags.filter((b) => Math.abs(a - b) <= 0.002 * SR).length));
+    share.agree = same / lags.length;
+    share.heard = (same >= 3 && same >= 0.7 * lags.length) || share(0, len) > 0.65;
+    return share;
+  }
+  function filterShare(mic, played, { taps = 2048, from = -0.05, to = 0.8 } = {}) {
+    const len = Math.min(mic.length, played.length), none = Object.assign(() => 0, { lag: 0 });
+    let n = 1; while (n < len + SR) n <<= 1;
+    const mr = new Float64Array(n), mi = new Float64Array(n), pr = new Float64Array(n), pi = new Float64Array(n);
+    // Differencing takes out rumble, which would otherwise dominate.
+    for (let i = 1; i < len; i++) { mr[i] = mic[i] - 0.95 * mic[i - 1]; pr[i] = played[i] - 0.95 * played[i - 1]; }
+    const m = mr.slice(0, len), p = pr.slice(0, len);
+    if (!p.some((v) => v)) return none;
+    fft(mr, mi); fft(pr, pi);
+    const cr = new Float64Array(n), ci = new Float64Array(n), wr = new Float64Array(n), wi = new Float64Array(n), ar = new Float64Array(n), ai = new Float64Array(n);
+    for (let k = 0; k < n; k++) {      // conjugates, so that a forward transform gives the inverse for these real signals
+      const x = mr[k] * pr[k] + mi[k] * pi[k], y = mi[k] * pr[k] - mr[k] * pi[k], a = Math.hypot(x, y) || 1;
+      cr[k] = x / n; ci[k] = -y / n; wr[k] = x / a; wi[k] = -y / a; ar[k] = (pr[k] ** 2 + pi[k] ** 2) / n;
+    }
+    fft(cr, ci); fft(wr, wi); fft(ar, ai);
+    let lag = 0, best = -1;
+    for (let d = Math.round(from * SR); d < to * SR; d++) { const v = Math.abs(wr[(d + n) % n]); if (v > best) { best = v; lag = d; } }
+    if (!taps) return { lag };
+    lag -= taps >> 2;
+    // Best filter of `taps` samples from that delay on (Levinson).
+    const r = ar.slice(0, taps), h = new Float64Array(taps), g = new Float64Array(taps), b = (k) => cr[(lag + k + n) % n];
+    r[0] = r[0] * 1.001 + 1e-9;
+    let e = r[0]; h[0] = b(0) / e; g[0] = 1;
+    for (let k = 1; k < taps; k++) {
+      let q = 0; for (let j = 0; j < k; j++) q += g[j] * r[k - j];
+      const f = -q / e, old = g.slice(0, k + 1);
+      for (let j = 1; j <= k; j++) g[j] = old[j] + f * old[k - j];
+      e *= 1 - f * f;
+      let u = b(k); for (let j = 0; j < k; j++) u -= h[j] * r[k - j];
+      u /= e; for (let j = 0; j <= k; j++) h[j] += u * g[k - j];
+    }
+    const hr = new Float64Array(n), hi = new Float64Array(n);
+    for (let k = 0; k < taps; k++) hr[(lag + k + n) % n] = h[k];
+    fft(hr, hi);
+    for (let k = 0; k < n; k++) { const x = hr[k] * pr[k] - hi[k] * pi[k], y = hr[k] * pi[k] + hi[k] * pr[k]; hr[k] = x / n; hi[k] = -y / n; }
+    fft(hr, hi);
+    const all = new Float64Array(len + 1), left = new Float64Array(len + 1);
+    for (let i = 0; i < len; i++) { all[i + 1] = all[i] + m[i] ** 2; left[i + 1] = left[i] + (m[i] - hr[i]) ** 2; }
+    const share = (a, b) => { a = Math.max(0, Math.min(len, a)); b = Math.max(a, Math.min(len, b)); const t = all[b] - all[a]; return t > 0 ? Math.max(0, 1 - (left[b] - left[a]) / t) : 0; };
+    share.lag = lag + (taps >> 2); return share;
+  }
+
   // A guess at Sa. People confirm it, because Sa and Pa are easily confused.
   function suggestSa(tr) {
     const h = new Float64Array(120), low = 110;
@@ -346,5 +424,5 @@
     return low * 2 ** ((((pc - base) % 1200 + 1200) % 1200) / 1200);
   }
 
-  root.Veena = { SR, HOP, DT, CFG, track, pitchNow, filled, segment, compare, suggestSa, swaraName, median, activeRange };
+  root.Veena = { SR, HOP, DT, CFG, track, pitchNow, filled, segment, compare, suggestSa, speakerShare, swaraName, median, activeRange };
 })(typeof window === 'undefined' ? globalThis : window);

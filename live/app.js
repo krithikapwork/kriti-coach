@@ -15,7 +15,8 @@
       r.onsuccess = () => { const q = fn(r.result.transaction('clip', mode).objectStore('clip')); q.onsuccess = () => ok(q.result); q.onerror = () => ok(null); };
     } catch (e) { ok(null); }
   });
-  const save = () => { try { localStorage.setItem('veena', JSON.stringify({ from: S.from, len: S.len, sa: S.sa, mySa: S.mySa, name: S.name, speed: S.speed })); } catch (e) {} };
+  const save = () => { try { localStorage.setItem('veena', JSON.stringify({ from: S.from, len: S.len, sa: S.sa, mySa: S.mySa, name: S.name, speed: S.speed })); if (S.name) { const all = songs(); all[S.name] = { from: S.from, len: S.len, sa: S.sa, mySa: S.mySa }; localStorage.setItem('veena-songs', JSON.stringify(all)); } } catch (e) {} };
+  const songs = () => { try { return JSON.parse(localStorage.getItem('veena-songs')) || {}; } catch (e) { return {}; } };
   const saved = () => { try { return JSON.parse(localStorage.getItem('veena')) || {}; } catch (e) { return {}; } };
 
   // ---- Teacher clip ----
@@ -130,7 +131,7 @@
     const pts = [];
     for (let i = S.segs[0].start; i < S.segs[S.segs.length - 1].end; i++) pts.push(isNaN(S.teacher.f0[i]) || S.cents[i] < lo || S.cents[i] > hi ? null : [i * DT, S.cents[i]]);
     line(pts, '#8d6573', 11);
-    if (S.take && !S.live) S.take.lines.forEach((l) => line(l.pts, l.ok ? '#7ddcff' : '#ffa53d', 4, l.ok ? [] : [9, 7]));
+    if (shownTake() && !S.live) S.take.lines.forEach((l) => line(l.pts, l.ok ? '#7ddcff' : '#ffa53d', 4, l.ok ? [] : [9, 7]));
     if (S.live) {
       const near = (i, ok) => S.live[i] && (S.live[i][2] === ok || (S.live[i + 1] && S.live[i + 1][2] === ok));
       line(S.live.map((p, i) => (near(i, false) ? p : null)), '#ffa53d', 4, [9, 7]);
@@ -142,13 +143,15 @@
       g.fillStyle = '#f0cdd6'; g.fillText(t, left + 4, y); lastY = y;
     }
   }
+  // The last try, except while a new one is running.
+  const shownTake = () => (S.phase === 'teacher' || S.phase === 'you' ? null : S.take);
   const SHORT = { missed: 'Missed', wrong_swara: 'Wrong', off_pitch: 'Off pitch', gamaka_missing: 'Missing', gamaka_count: 'Count', gamaka_shallow: 'Short pull', gamaka_wide: 'Over-pull', gamaka_added: 'Extra pull', too_short: 'Short', too_long: 'Long', extra: 'Extra', unclear: 'Unclear' };
   function render() {
     $('wide').style.width = S.segs.length ? Math.max($('scroll').clientWidth, (span()[1] - span()[0]) * 90, S.segs.length * 44) + 'px' : '100%';
     drawOver(); drawChart();
     const [t0, t1] = span(), box = $('names'), keep = document.activeElement?.dataset?.i;
     box.replaceChildren(...S.segs.map((s, i) => {
-      const b = document.createElement('button'), r = S.take?.results[i], bad = r && r.issues.length;
+      const b = document.createElement('button'), r = shownTake()?.results[i], bad = r && r.issues.length;
       b.dataset.i = i; b.style.left = (s.start * DT - t0) / (t1 - t0) * 100 + '%'; b.style.width = (s.end - s.start) * DT / (t1 - t0) * 100 + '%';
       b.className = (r ? (bad ? 'bad ' : 'ok ') : '') + (i >= S.a && i <= S.b && (S.a > 0 || S.b < S.segs.length - 1) ? 'sel' : '');
       b.append(pretty(s.name));
@@ -159,9 +162,9 @@
     if (keep !== undefined) box.children[keep]?.focus({ preventScroll: true });
     const part = S.segs.length && (S.a > 0 || S.b < S.segs.length - 1), first = part ? pretty(S.segs[S.a].name) : '', last = part ? pretty(S.segs[S.b].name) : '';
     $('all').hidden = !part; $('all').textContent = (S.a === S.b ? first : first + ' to ' + last) + '  ✕'; $('all').setAttribute('aria-label', 'Back to the whole phrase');
-    $('setSa').hidden = !(part && S.a === S.b); $('setSa').textContent = first + ' is Sa';
+    $('setSa').hidden = !(part && S.a === S.b); $('setSa').setAttribute('aria-label', 'Make ' + first + ' the Sa');
     $('hearMe').disabled = !S.take; $('go').disabled = $('hearT').disabled = !S.segs.length;
-    const list = S.take ? S.take.results.map((r, i) => ({ r, i })).filter((x) => x.r) : [], bad = list.filter((x) => x.r.issues.length);
+    const list = shownTake() ? S.take.results.map((r, i) => ({ r, i })).filter((x) => x.r) : [], bad = list.filter((x) => x.r.issues.length);
     $('hint').hidden = !!list.length;
     $('score').textContent = !list.length ? '' : S.take.same ? list.length - bad.length + ' of ' + list.length + ' right' : 'Very different. Check My Sa.';
     const shown = S.allNotes ? bad : bad.slice(0, 4);
@@ -196,25 +199,29 @@
     let stream;
     try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } }); }
     catch (e) { throw new Error(e.name === 'NotFoundError' ? 'No microphone found.' : 'Microphone blocked. Allow it, or open this page in a browser.'); }
-    const ctx = new AudioContext(), node = ctx.createScriptProcessor(1024, 1, 1), step = ctx.sampleRate / V.SR;
-    mic = { stream, ctx, on: false, y: new Float32Array(V.SR * 90), n: 0, raw: [], pos: 0 };
+    const ctx = new AudioContext(), node = ctx.createScriptProcessor(1024, 2, 1), both = ctx.createChannelMerger(2), guide = new Audio(), step = ctx.sampleRate / V.SR;
+    mic = { stream, ctx, guide, on: false, y: new Float32Array(V.SR * 90), played: new Float32Array(V.SR * 90), n: 0, raw: [], pos: 0 };
     node.onaudioprocess = (e) => {
       if (!mic?.on) return;
-      const d = e.inputBuffer.getChannelData(0).slice();
+      const d = e.inputBuffer.getChannelData(0).slice(), q = e.inputBuffer.getChannelData(1);
       mic.raw.push(d);
       while (mic.pos < d.length && mic.n < mic.y.length) {       // average down to 16 kHz
         const i = Math.floor(mic.pos), end = Math.min(d.length, Math.max(i + 1, Math.floor(mic.pos + step)));
-        let s = 0; for (let k = i; k < end; k++) s += d[k];
-        mic.y[mic.n++] = s / (end - i); mic.pos += step;
+        let s = 0, u = 0; for (let k = i; k < end; k++) { s += d[k]; u += q[k]; }
+        mic.played[mic.n] = u / (end - i); mic.y[mic.n++] = s / (end - i); mic.pos += step;
       }
       mic.pos -= d.length;
     };
-    ctx.createMediaStreamSource(stream).connect(node); node.connect(ctx.destination);
+    ctx.createMediaStreamSource(stream).connect(both, 0, 0); both.connect(node); node.connect(ctx.destination);
+    const out = ctx.createMediaElementSource(guide); out.connect(ctx.destination); out.connect(both, 0, 1);   // the teacher, when playing along
     await ctx.resume();
     return mic;
   }
   const listen = () => { mic.n = 0; mic.raw = []; mic.pos = 0; mic.on = true; };
-  const closeMic = () => { if (mic) { mic.on = false; mic.stream.getTracks().forEach((t) => t.stop()); mic.ctx.close(); mic = null; } };
+  const closeMic = () => { if (mic) { mic.on = false; mic.guide.pause(); mic.stream.getTracks().forEach((t) => t.stop()); mic.ctx.close(); mic = null; } };
+  // Is the teacher coming back in through the speaker? Then a match would mean nothing.
+  const HEADPHONES = 'The microphone hears the teacher. Use headphones.';
+  const speaker = () => { const s = V.speakerShare(mic.y.slice(0, mic.n), mic.played.slice(0, mic.n)); s.much = s.heard && s(0, mic.n) > 0.15; return s; };
   // Newly heard frames, as pitches in Hz (NaN when quiet or unclear).
   function* heard(from) {
     for (let f = from; f * V.HOP + 400 < mic.n; f++) {
@@ -270,23 +277,30 @@
       while (alive()) {
         n++;
         const t0 = S.segs[S.a].start * DT, t1 = S.segs[S.b].end * DT, together = along(), rate = speed(), want = (t1 - t0) / rate;
-        let done = 0, start = -1, lastHeard = 0, over = false;
+        let done = 0, start = -1, lastHeard = 0, voiced = 0, over = false, check = 4, echo = null;
+        const teacherOnly = () => { stop(); S.take = null; render(); status(HEADPHONES); };
         const pull = () => {
           for (const f of heard(done)) {
-            if (!isNaN(f)) { if (start < 0) start = done; lastHeard = done; }
+            if (!isNaN(f)) { if (start < 0) start = done; lastHeard = done; voiced++; }
             if (together || start >= 0) { const t = t0 + (done - (together ? 0 : start)) * DT * rate; const c = 1200 * Math.log2(f / S.mySa); S.live.push(isNaN(f) || t > t1 ? null : [t, c, matches(t, c)]); }
             done++;
           }
         };
         const show = (t) => { S.head = t; const s = $('scroll'), x = (t - span()[0]) / (span()[1] - span()[0]) * $('wide').clientWidth; if (x > s.scrollLeft + s.clientWidth - 60 || x < s.scrollLeft) s.scrollLeft = x - 60; drawChart(); };
         if (together) {
-          S.phase = 'you'; await countIn(run); if (!alive()) return;
+          S.phase = 'you'; render(); mic.guide.src = audio.src; await countIn(run); if (!alive()) return;
           status('Together, try ' + n); S.live = []; recent.length = 0; listen();
-          await play(audio, t0, t1, rate, run, (t) => { pull(); show(t); });
+          const live = S.live; if (n === 1) S.live = [];   // no colours until the first check has passed
+          await play(mic.guide, t0, t1, rate, run, (t) => {
+            const now = S.live; S.live = live; pull(); S.live = now;
+            if (done * DT > check) { check = Infinity; if (start >= 0 && speaker().much) { teacherOnly(); return; } S.live = live; }
+            show(t);
+          });
           if (!alive()) return;
-          await wait(400); if (!alive()) return; pull();
+          await wait(400); if (!alive()) return; pull(); status('Checking…'); await frame(); if (!alive()) return;
+          echo = speaker(); if (start >= 0 && echo.much) { teacherOnly(); return; }
         } else {
-          S.phase = 'teacher'; status('Teacher'); S.live = null;
+          S.phase = 'teacher'; status('Teacher'); S.live = null; render();
           await play(audio, t0, t1, rate, run, show);
           if (!alive()) return;
           await wait(250); if (!alive()) return;
@@ -301,8 +315,8 @@
           if (!alive()) return;
         }
         mic.on = false; $('go').textContent = 'Stop'; S.live = S.head = null;
-        if (start < 0) { stop(); render(); status('Nothing heard'); return; }
-        const good = grade();
+        if (start < 0 || voiced < Math.min(20, 0.2 * want / DT)) { stop(); S.take = null; render(); status('Nothing heard'); return; }
+        S.phase = 'wait'; const good = grade(echo);
         if (good) { stop(); render(); status('Matched, try ' + n); return; }
         render(); status('Try ' + n);
         if (!looping()) { stop(); render(); status('Try ' + n); return; }
@@ -310,7 +324,7 @@
       }
     } catch (e) { if (alive()) { stop(); render(); status('Something went wrong: ' + e.message); } }
   }
-  function grade() {
+  function grade(echo) {
     const y = mic.y.slice(0, mic.n), raw = new Float32Array(mic.raw.reduce((n, d) => n + d.length, 0));
     let o = 0; for (const d of mic.raw) { raw.set(d, o); o += d.length; }
     player(mine, raw, mic.ctx.sampleRate);
@@ -319,6 +333,7 @@
       const st = V.track(y), segs = S.segs.slice(S.a, S.b + 1), r = V.compare(S.teacher, S.sa, st, S.mySa, { segments: segs, k: +$('strict').value });
       const lines = [];
       r.results.forEach((x, i) => {
+        if (echo?.heard && x.span && echo(x.span[0] * V.HOP, x.span[1] * V.HOP) > 0.3) { x.issues = [['missed', 'not heard']]; }
         all[S.a + i] = x;
         if (!x.span) return;
         const pts = [];
@@ -353,7 +368,37 @@
   $('gear').onclick = () => { if (S.phase) { stop(); status('Ready'); } sheet.showModal(); render(); };
   $('close').onclick = () => sheet.close();
   sheet.onclick = (e) => { if (e.target === sheet) sheet.close(); };
-  $('file').onchange = async (e) => { const f = e.target.files[0]; if (!f) return; await open(f, f.name); if (S.segs.length) { sheet.showModal(); render(); } store('readwrite', (s) => s.put(f, 'clip')); e.target.value = ''; };
+  // Every uploaded song is kept in this browser, with its own Sa and portion.
+  const KEY = 'song:', isSong = (k) => typeof k === 'string' && k.startsWith(KEY);
+  $('file').onchange = async (e) => {
+    const f = e.target.files[0]; if (!f) return; e.target.value = '';
+    const before = S.y; await open(f, f.name); if (S.y === before) return;
+    navigator.storage?.persist?.().catch(() => {});
+    if (await store('readwrite', (s) => s.put(f, KEY + f.name)) === null) status('Opened, but not saved. Storage may be full.');
+    if (S.segs.length) { sheet.showModal(); render(); }
+  };
+  const list = $('songs');
+  const openSong = async (name) => {
+    list.close();
+    const f = await store('readonly', (s) => s.get(KEY + name)); if (f) await open(f, name, songs()[name]);
+  };
+  async function listSongs() {
+    const names = ((await store('readonly', (s) => s.getAllKeys())) || []).filter(isSong).map((k) => k.slice(KEY.length)).sort((a, b) => a.localeCompare(b));
+    const row = (name, go, remove) => {
+      const li = document.createElement('li'), b = document.createElement('button'); b.textContent = name.replace(/\.[a-z0-9]{2,4}$/i, ''); b.onclick = go;
+      if (name === S.name) b.setAttribute('aria-current', 'true');
+      li.append(b);
+      if (remove) { const x = document.createElement('button'); x.className = 'x'; x.textContent = '✕'; x.setAttribute('aria-label', 'Remove ' + name); x.onclick = () => { if (x.textContent === 'Remove') remove(); else x.textContent = 'Remove'; }; li.append(x); }
+      return li;
+    };
+    $('song-list').replaceChildren(...names.map((n) => row(n, () => openSong(n), async () => {
+      await store('readwrite', (s) => s.delete(KEY + n)); const all = songs(); delete all[n]; try { localStorage.setItem('veena-songs', JSON.stringify(all)); } catch (e) {}
+      if (n === S.name) await openSample(); listSongs();
+    })), row('Sample', () => { list.close(); openSample(); }));
+  }
+  $('name').onclick = async () => { if (S.phase) { stop(); render(); status('Ready'); } await listSongs(); list.showModal(); };
+  $('songs-close').onclick = () => list.close();
+  list.onclick = (e) => { if (e.target === list) list.close(); };
   const moved = () => { stop(); S.from = +$('from').value || 0; S.len = +$('len').value || 12; useWindow(true); };
   $('from').onchange = moved; $('len').onchange = moved;
   const setSa = (hz) => { if (!(hz >= 50 && hz <= 600) || !S.teacher) return; stop(); S.sa = hz; if (!S.mySaSet) S.mySa = hz; S.take = null; label(); save(); render(); status('Ready'); };
@@ -402,16 +447,26 @@
   const ro = new ResizeObserver(() => render()); ro.observe($('scroll'));
 
   // ---- Start ----
-  // The last clip opened here, else sample.mp3 beside the page, else a synthesized phrase.
-  (async () => {
-    status('Opening…');
-    const f = await store('readonly', (s) => s.get('clip')), o = saved();
-    if (S.y) return;
-    if (f) { await open(f, f.name || 'Clip', o.name === f.name ? o : null); if (S.y) return; }
+  // sample.mp3 beside the page, else a synthesized phrase.
+  async function openSample() {
+    stop(); const o = songs().Sample;
     try {
       const r = await fetch('sample.mp3');
-      if (r.ok) { const b = await r.blob(); if (!S.y) await open(b, 'Bho Shambho', { from: 0, len: 10, sa: 156.5, mySa: o.mySa || 156.5 }); }
+      if (r.ok) { const before = S.y; await open(await r.blob(), 'Sample', o || { from: 0, len: 10, sa: 156.5, mySa: saved().mySa || 156.5 }); if (S.y !== before) return; }
     } catch (e) {}
-    if (!S.y) { S.y = sample(); S.name = 'Sample'; $('name').textContent = 'Sample'; S.len = S.y.length / RATE; S.sa = S.mySa = 146.8; useWindow(true); }
+    S.y = sample(); S.name = 'Sample'; $('name').textContent = 'Sample'; peaks = null; S.from = 0; S.len = S.y.length / RATE; S.sa = S.mySa = 146.8; useWindow(true);
+  }
+  // Open the last song used here.
+  (async () => {
+    status('Opening…');
+    const o = saved(), old = await store('readonly', (s) => s.get('clip'));
+    if (old) {   // from before there was a list of songs
+      const name = old.name || 'Clip', kept = await store('readwrite', (s) => s.put(old, KEY + name));
+      if (kept !== null) await store('readwrite', (s) => s.delete('clip'));
+    }
+    const f = o.name ? await store('readonly', (s) => s.get(KEY + o.name)) : null;
+    if (S.y) return;
+    if (f) { await open(f, o.name, songs()[o.name] || o); if (S.y) return; }
+    await openSample();
   })();
 }

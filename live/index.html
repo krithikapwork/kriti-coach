@@ -24,12 +24,14 @@ main{max-width:820px;margin:auto;min-height:100dvh;display:flex;flex-direction:c
 header{display:flex;align-items:center;gap:4px}
 header div{margin-right:auto}
 h1{margin:0;font-size:24px;line-height:1.1;font-weight:600}
-#name{color:#f0cdd6;font-size:16px;overflow-wrap:anywhere}
+#name{color:#f0cdd6;font-size:16px;text-align:left;display:block;max-width:100%;min-height:36px;padding:2px 0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#name::after{content:" ▾"}
 .icon{width:48px;height:48px;border-radius:24px;display:grid;place-items:center;flex:none}
 .icon:hover{background:#64203a}
 .panel{background:#2b0715;border-radius:18px;padding:14px 12px 6px;margin-top:12px}
 .top{display:flex;align-items:center;gap:10px;min-height:44px}
 #status{font-size:22px;font-weight:600;margin-right:auto}
+#setSa{border:1px solid #c98a9c;border-radius:22px;padding:0 14px;white-space:nowrap}
 #all{background:#5a2136;border-radius:22px;padding:0 14px;white-space:nowrap}
 #scroll{overflow-x:auto;margin-top:6px}
 #wide{position:relative}
@@ -70,6 +72,11 @@ input[type=number],select{width:88px;min-height:44px;border-radius:10px;border:1
 select{width:auto}
 .track{margin-top:12px}
 #strip{position:relative;margin:0 14px;touch-action:pan-y;cursor:pointer}
+#song-list{list-style:none;margin:8px 0 0;padding:0}
+#song-list li{display:flex;border-top:1px solid #53213a}
+#song-list button{flex:1;text-align:left;min-height:56px;overflow-wrap:anywhere}
+#song-list [aria-current]{color:#ffb866;font-weight:600}
+#song-list .x{flex:none;min-width:48px;padding:0 10px;text-align:center;color:#f0cdd6}
 #over{display:block;width:100%;height:52px;border-radius:8px;background:#2b0715}
 #sel{position:absolute;top:0;bottom:0;border:solid #ffa53d;border-width:3px 0;cursor:grab;touch-action:none}
 .grip{position:absolute;top:0;width:30px;height:52px;min-height:0;touch-action:none;cursor:ew-resize}
@@ -86,7 +93,7 @@ select{width:auto}
 <body>
 <main>
   <header>
-    <div><h1>Kriti Coach</h1><span id="name"></span></div>
+    <div><h1>Kriti Coach</h1><button id="name" aria-label="My songs"></button></div>
     <span class="icon file"><label for="file"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15.5V4M7.5 8.5 12 4l4.5 4.5M4 15v3.5A1.5 1.5 0 0 0 5.5 20h13a1.5 1.5 0 0 0 1.5-1.5V15"/></svg></label><input id="file" type="file" aria-label="Upload teacher clip" accept="audio/*,.m4a,.mp3,.wav,.opus,.ogg"></span>
     <button class="icon" id="gear" aria-label="Settings"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.6"/><circle cx="8" cy="17" r="2.6"/></svg></button>
   </header>
@@ -97,7 +104,7 @@ select{width:auto}
       <button class="pill" id="loop" aria-pressed="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 2.5l3.5 3.5L17 9.500M3.5 11V9.500A3.5 3.5 0 0 1 7 6h13M7 21.5 3.5 18 7 14.500M20.5 13v1.500A3.5 3.5 0 0 1 17 18H4"/></svg>Loop</button></div>
   </div>
   <div class="panel">
-    <div class="top"><div id="status" role="status"></div><button id="all" hidden></button></div>
+    <div class="top"><div id="status" role="status"></div><button id="setSa" hidden>Set as Sa</button><button id="all" hidden></button></div>
     <div id="scroll"><div id="wide"><canvas id="chart" role="img" aria-label="Pitch of the teacher and of your playing"></canvas><div id="names"></div></div></div>
   </div>
   <div id="result">
@@ -121,9 +128,13 @@ select{width:auto}
 <dialog id="sheet" aria-labelledby="sheet-title">
   <div class="top"><h2 id="sheet-title">Settings</h2><button class="pill" id="close">Close</button></div>
   <div class="set"><label for="from">Portion: from</label><input id="from" type="number" min="0" step="0.5"><label for="len">seconds</label><input id="len" type="number" min="1" max="30" step="0.5"></div>
-  <div class="set"><label for="sa">Teacher Sa (Hz)</label><button class="pill" id="setSa" hidden></button><input id="sa" type="number" min="50" max="600" step="0.1"></div>
+  <div class="set"><label for="sa">Teacher Sa (Hz)</label><input id="sa" type="number" min="50" max="600" step="0.1"></div>
   <div class="set"><label for="mySa">My Sa (Hz)</label><button class="pill" id="findSa">Listen</button><input id="mySa" type="number" min="50" max="600" step="0.1"></div>
   <div class="set"><label for="strict">Match</label><select id="strict"><option value="1.6">Easy</option><option value="1" selected>Normal</option><option value="0.75">Strict</option></select></div>
+</dialog>
+<dialog id="songs" aria-labelledby="songs-title">
+  <div class="top"><h2 id="songs-title">My songs</h2><button class="pill" id="songs-close">Close</button></div>
+  <ul id="song-list"></ul>
 </dialog>
 <script src="engine.js"></script>
 <script src="app.js"></script>
