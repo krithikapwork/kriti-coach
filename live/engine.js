@@ -58,9 +58,9 @@
     const sa = segs.map(isSa);
     segs.forEach((s, i) => {
       s.talam = false;
-      // More than an octave from both neighbours: a slip in the tracking. It should not set the height of the graph.
+      // More than an octave from both neighbours, or nearly that and very short: a slip in the tracking. It should not set the height of the graph.
       const by = [segs[i - 1], segs[i + 1]].filter(Boolean).map((n) => n.m.centre - s.m.centre);
-      s.far = by.length === 2 && by.every((d) => Math.abs(d) > 1300 && Math.sign(d) === Math.sign(by[0]));
+      s.far = by.length === 2 && by.every((d) => Math.abs(d) > (s.end - s.start < 25 ? 900 : 1300) && Math.sign(d) === Math.sign(by[0]));
       if (sa[i] === null) return;
       const next = (d) => { let k = i + d; while (segs[k] && sa[k] !== null) k += d; return segs[k]; };
       const sides = [next(-1), next(1)].filter(Boolean).map((n) => n.m.centre - s.m.centre);

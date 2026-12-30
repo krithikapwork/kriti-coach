@@ -255,6 +255,7 @@
   const SHORT = { missed: 'Missed', wrong_swara: 'Wrong', off_pitch: 'Off pitch', gamaka_missing: 'Missing', gamaka_count: 'Count', gamaka_shallow: 'Short pull', gamaka_wide: 'Over-pull', gamaka_added: 'Extra pull', too_short: 'Short', too_long: 'Long', extra: 'Extra', unclear: 'Unclear' };
   function render() {
     $('wide').style.width = S.segs.length ? Math.max($('scroll').clientWidth, (span()[1] - span()[0]) * 90, S.segs.length * 44) * S.zoom + 'px' : '100%';
+    $('chart').style.width = $('scroll').clientWidth + 'px';      // only what is on screen, however long the phrase
     drawOver(); drawChart();
     const [t0, t1] = span(), box = $('names'), keep = document.activeElement?.dataset?.i;
     box.replaceChildren(...S.segs.map((s, i) => {

@@ -15,8 +15,9 @@ const server = http.createServer((q, r) => { const u = q.url.split('?')[0], f = 
   await p.click('#talam'); check(await hidden() === '', 'shown again when the option is off'); await p.click('#close'); await p.waitForTimeout(500); await shot('talam_off');
   await p.click('#gear'); await p.click('#talam'); await p.click('#close'); await p.waitForTimeout(600); await shot('out');
   const w1 = await wide(); await p.click('#in'); await p.click('#in'); await p.waitForTimeout(700); const w2 = await wide(); check(w2 > w1 * 2.4, `zoom in: ${w1} to ${w2} px`); await shot('in');
-  check(await tall('chart') > 0.3, 'the height fits what is on screen: ' + (await tall('chart')).toFixed(2));
+  const size = await p.evaluate(() => [document.getElementById('chart').clientWidth, document.getElementById('scroll').clientWidth]); check(size[0] === size[1], 'the graph is as wide as the screen: ' + size);
   await p.evaluate(() => { document.getElementById('scroll').scrollLeft += 300; }); await p.waitForTimeout(600); await shot('in2');
+  check(await tall('chart') > 0.3, 'the height fits what is on screen: ' + (await tall('chart')).toFixed(2));
   // Pinch: the place between the fingers stays put.
   const before = ((await left()) + 200) / (await wide());
   await p.evaluate(() => { const v = document.getElementById('view'), r = v.getBoundingClientRect(), t = (id, x) => new Touch({ identifier: id, target: v, clientX: r.left + x, clientY: r.top + 90 }), go = (type, a, z) => v.dispatchEvent(new TouchEvent(type, { touches: [t(1, a), t(2, z)], cancelable: true, bubbles: true })); go('touchstart', 150, 250); go('touchmove', 125, 275); v.dispatchEvent(new TouchEvent('touchend', { touches: [] })); });
