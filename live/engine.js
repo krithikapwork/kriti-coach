@@ -52,6 +52,23 @@
     return out;
   }
 
+  // The talam strings give a steady low or high Sa far from the tune on both sides. Marks those swaras with `talam`.
+  function markTalam(segs) {
+    const isSa = (s) => { const c = s.m.centre, o = Math.round(c / 1200) * 1200; return Math.abs(c - o) <= 60 && !s.m.pulls.length ? o : null; };
+    const sa = segs.map(isSa);
+    segs.forEach((s, i) => {
+      s.talam = false;
+      // More than an octave from both neighbours: a slip in the tracking. It should not set the height of the graph.
+      const by = [segs[i - 1], segs[i + 1]].filter(Boolean).map((n) => n.m.centre - s.m.centre);
+      s.far = by.length === 2 && by.every((d) => Math.abs(d) > 1300 && Math.sign(d) === Math.sign(by[0]));
+      if (sa[i] === null) return;
+      const next = (d) => { let k = i + d; while (segs[k] && sa[k] !== null) k += d; return segs[k]; };
+      const sides = [next(-1), next(1)].filter(Boolean).map((n) => n.m.centre - s.m.centre);
+      s.talam = sides.length > 0 && sides.every((d) => Math.abs(d) >= 650 && Math.sign(d) === Math.sign(sides[0]));
+    });
+    return segs;
+  }
+
   // YIN difference function around one moment. Returns possible pitches as {f, d}; a small d is a clear pitch.
   const WIN = 512, MINLAG = Math.floor(SR / CFG.fmax), MAXLAG = Math.ceil(SR / CFG.fmin);
   const diff = new Float32Array(MAXLAG + 2);
@@ -364,11 +381,9 @@
       m.fill(0, 0, a - from);      // what was played just before can still be arriving
       lags.push(filterShare(m, played.subarray(from, a + size), { taps: 0 }).lag);
     });
-    // Devices sometimes drop a sliver of sound, which shifts the delay once. So allow two nearby delays.
-    const near = (list, at) => list.filter((x) => Math.abs(x - at) <= 0.0035 * SR), biggest = (list) => list.map((x) => near(list, x)).sort((x, y) => y.length - x.length)[0] || [];
-    const one = biggest(lags), two = biggest(lags.filter((x) => !one.includes(x) && Math.abs(x - one[0]) < 0.025 * SR));
-    share.agree = one.length / lags.length;
-    share.heard = (one.length >= 3 && (one.length >= 0.7 * lags.length || (two.length >= 2 && one.length + two.length >= 0.9 * lags.length))) || share(0, len) > 0.65;
+    // Neither clue is enough alone: a device can drop a sliver of sound, which shifts the delay, and a held note can fit by chance.
+    share.agree = maxOf(lags.map((a) => lags.filter((b) => Math.abs(a - b) <= 0.002 * SR).length)) / lags.length;
+    share.heard = share.agree + share(0, len) >= 1;
     return share;
   }
   function filterShare(mic, played, { taps = 2048, from = -0.05, to = 0.8 } = {}) {
@@ -426,5 +441,5 @@
     return low * 2 ** ((((pc - base) % 1200 + 1200) % 1200) / 1200);
   }
 
-  root.Veena = { SR, HOP, DT, CFG, track, pitchNow, filled, segment, compare, suggestSa, speakerShare, swaraName, median, activeRange };
+  root.Veena = { SR, HOP, DT, CFG, track, pitchNow, filled, segment, compare, suggestSa, speakerShare, markTalam, swaraName, median, activeRange };
 })(typeof window === 'undefined' ? globalThis : window);
