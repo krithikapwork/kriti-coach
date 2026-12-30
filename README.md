@@ -1,4 +1,4 @@
-# Kriti Practice
+# Kriti Coach
 
 Compares a student's recording of a phrase with the teacher's and says which swaras or gamakas differ.
 
