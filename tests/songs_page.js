@@ -1,7 +1,7 @@
 // Uploads two songs and checks that both are kept, with their own settings. Usage: node tests/songs_page.js <folder of wavs> [screenshots folder]
 const { chromium } = require('playwright'), http = require('http'), fs = require('fs'), path = require('path');
 const [dir, shots] = process.argv.slice(2), live = path.join(__dirname, '../live'), types = { '.html': 'text/html', '.js': 'text/javascript' };
-const server = http.createServer((q, r) => { const f = path.join(live, q.url === '/' ? 'index.html' : path.basename(q.url)); if (f.endsWith('.mp3') || !fs.existsSync(f)) { r.writeHead(404); return r.end(); } r.writeHead(200, { 'content-type': types[path.extname(f)] || 'application/octet-stream' }); r.end(fs.readFileSync(f)); }).listen(0);
+const server = http.createServer((q, r) => { const f = path.join(live, q.url === '/' ? 'index.html' : path.basename(q.url.split('?')[0])); if (f.endsWith('.mp3') || !fs.existsSync(f)) { r.writeHead(404); return r.end(); } r.writeHead(200, { 'content-type': types[path.extname(f)] || 'application/octet-stream' }); r.end(fs.readFileSync(f)); }).listen(0);
 (async () => {
   const b = await chromium.launch(), p = await b.newPage({ viewport: { width: 390, height: 844 } }), errors = [], check = (ok, what) => { console.log(ok ? 'ok  ' : 'FAIL', what); if (!ok) process.exitCode = 1; };
   p.on('pageerror', (e) => errors.push(e.message));

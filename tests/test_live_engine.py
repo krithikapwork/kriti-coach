@@ -74,3 +74,10 @@ def test_page_engine_names(results):
     assert results["octave jump"]["names"] == ["G2", "G2'", "G2", "R2", ".N2", "S"]
     assert results["dha short pull"]["text"] == ["pull 2 reached N2, not S'"]
     assert abs(1200 * np.log2(results["same"]["sa"] / SA)) < 25
+
+
+def test_page_is_stamped_with_its_version():
+    """Installed copies only update when the stamp changes. Fix with: python tools/stamp.py"""
+    from tools.stamp import LIVE, stamped
+    html = (LIVE / "index.html").read_text()
+    assert html == stamped(html)

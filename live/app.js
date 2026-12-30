@@ -480,6 +480,19 @@
     } catch (e) {}
     S.y = sample(); loadSong(wav(S.y, RATE)); S.name = 'Sample'; $('name').textContent = 'Sample'; peaks = null; S.from = 0; S.len = S.y.length / RATE; S.sa = S.mySa = 146.8; useWindow(true);
   }
+  // Phones keep an old copy of the page open. When the app comes back to the front, move to the newest version.
+  const VERSION = /v=(\w+)/, mineIs = VERSION.exec(document.querySelector('script[src^="app.js"]').src)?.[1];
+  async function update() {
+    if (!mineIs || document.hidden) return;
+    try {
+      const page = location.pathname, r = await fetch(page, { cache: 'reload' }), v = r.ok && VERSION.exec(await r.text())?.[1];
+      if (!v || v === mineIs || sessionStorage.getItem('veena-version') === v) return;
+      const idle = () => !S.phase && audio.paused && mine.paused && song.paused && !grab && !document.querySelector('dialog[open]');
+      while (!idle()) await wait(2000);
+      sessionStorage.setItem('veena-version', v); location.reload();
+    } catch (e) {}      // offline: carry on with this one
+  }
+  document.addEventListener('visibilitychange', update); setTimeout(update, 1500);
   // Open the last song used here.
   (async () => {
     status('Opening…');

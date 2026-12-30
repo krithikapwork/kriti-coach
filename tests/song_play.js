@@ -1,7 +1,7 @@
 // Plays a whole song from the track button. Usage: node tests/song_play.js <long audio file> [screenshot.png]
 const { chromium } = require('playwright'), http = require('http'), fs = require('fs'), path = require('path');
 const live = path.join(__dirname, '../live'), types = { '.html': 'text/html', '.js': 'text/javascript' };
-const server = http.createServer((q, r) => { const f = path.join(live, q.url === '/' ? 'index.html' : path.basename(q.url)); if (f.endsWith('.mp3') || !fs.existsSync(f)) { r.writeHead(404); return r.end(); } r.writeHead(200, { 'content-type': types[path.extname(f)] || 'application/octet-stream' }); r.end(fs.readFileSync(f)); }).listen(0);
+const server = http.createServer((q, r) => { const f = path.join(live, q.url === '/' ? 'index.html' : path.basename(q.url.split('?')[0])); if (f.endsWith('.mp3') || !fs.existsSync(f)) { r.writeHead(404); return r.end(); } r.writeHead(200, { 'content-type': types[path.extname(f)] || 'application/octet-stream' }); r.end(fs.readFileSync(f)); }).listen(0);
 (async () => {
   const b = await chromium.launch({ args: ['--autoplay-policy=no-user-gesture-required'] }), p = await b.newPage({ viewport: { width: 360, height: 740 } }), errors = [], check = (ok, what) => { console.log(ok ? 'ok  ' : 'FAIL', what); if (!ok) process.exitCode = 1; };
   p.on('pageerror', (e) => errors.push(e.message));
