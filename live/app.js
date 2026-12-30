@@ -1,0 +1,360 @@
+{
+  const V = window.Veena, $ = (id) => document.getElementById(id), RATE = 32000, DT = V.DT;
+  const S = { y: null, name: '', from: 0, len: 12, teacher: null, sa: 146.8, mySa: null, segs: [], a: 0, b: 0, take: null, live: null, head: null, run: 0, phase: '' };
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const status = (t) => { $('status').textContent = t; };
+  const DOTS = { S: 'Ṡ', R: 'Ṙ', G: 'Ġ', M: 'Ṁ', P: 'Ṗ', D: 'Ḋ', N: 'Ṅ' }, UNDER = { S: 'Ṣ', R: 'Ṛ', G: 'G̣', M: 'Ṃ', P: 'P̣', D: 'Ḍ', N: 'Ṇ' };
+  const pretty = (t) => t.replace(/(\.*)\b([SRGMPDN])([123]?)('*)(?![A-Za-z])/g, (_, lo, l, n, hi) => (hi ? DOTS[l] : lo ? UNDER[l] : l) + n);
+
+  // ---- Remember the clip and settings in this browser only ----
+  const store = (mode, fn) => new Promise((ok) => {
+    try {
+      const r = indexedDB.open('veena-coach', 1);
+      r.onupgradeneeded = () => r.result.createObjectStore('clip');
+      r.onerror = () => ok(null);
+      r.onsuccess = () => { const q = fn(r.result.transaction('clip', mode).objectStore('clip')); q.onsuccess = () => ok(q.result); q.onerror = () => ok(null); };
+    } catch (e) { ok(null); }
+  });
+  const save = () => { try { localStorage.setItem('veena', JSON.stringify({ from: S.from, len: S.len, sa: S.sa, mySa: S.mySa, name: S.name })); } catch (e) {} };
+  const saved = () => { try { return JSON.parse(localStorage.getItem('veena')) || {}; } catch (e) { return {}; } };
+
+  // ---- Teacher clip ----
+  const half = (y) => { const o = new Float32Array(y.length >> 1); for (let i = 0; i < o.length; i++) o[i] = 0.25 * (y[2 * i - 1] || 0) + 0.5 * y[2 * i] + 0.25 * (y[2 * i + 1] || 0); return o; };
+  function wav(y, rate) {
+    const d = new DataView(new ArrayBuffer(44 + y.length * 2)), put = (o, s) => [...s].forEach((c, i) => d.setUint8(o + i, c.charCodeAt(0)));
+    put(0, 'RIFF'); d.setUint32(4, 36 + y.length * 2, true); put(8, 'WAVEfmt '); d.setUint32(16, 16, true); d.setUint16(20, 1, true); d.setUint16(22, 1, true);
+    d.setUint32(24, rate, true); d.setUint32(28, rate * 2, true); d.setUint16(32, 2, true); d.setUint16(34, 16, true); put(36, 'data'); d.setUint32(40, y.length * 2, true);
+    for (let i = 0; i < y.length; i++) d.setInt16(44 + i * 2, Math.max(-1, Math.min(1, y[i])) * 32767, true);
+    return new Blob([d], { type: 'audio/wav' });
+  }
+  function sample() {
+    const notes = [[700, .45], [900, 1.5, [100, 300, 500]], [700, .45], [500, .45], [700, .45], [900, .9, [300, 300]], [1200, .9]];
+    const out = [];
+    let ph = 0;
+    for (const [c, d, pulls = []] of notes) for (let i = 0, n = d * RATE; i < n; i++) {
+      const p = i / n * pulls.length, t = i / RATE;
+      const cents = c + (pulls.length ? pulls[Math.min(pulls.length - 1, Math.floor(p))] * 0.5 * (1 - Math.cos(2 * Math.PI * p)) : 0);
+      ph += 2 * Math.PI * 146.8 * 2 ** (cents / 1200) / RATE;
+      let v = (Math.random() - 0.5) * 1.6 * Math.exp(-t / 0.006);
+      for (let h = 1; h < 9; h++) v += Math.sin(h * ph) * Math.exp(-t * (0.8 + 0.4 * h)) / h;
+      out.push(v * 0.2 * Math.min(1, t / 0.003, (n - i) / 300));
+    }
+    const pad = new Array(RATE * 0.3).fill(0);
+    return Float32Array.from([...pad, ...out, ...pad]);
+  }
+  const audio = new Audio();
+  const player = (el, y, rate) => { if (el.src) URL.revokeObjectURL(el.src); el.src = URL.createObjectURL(wav(y, rate)); };
+  function useWindow(keepSa) {
+    S.from = Math.max(0, Math.min(S.from, S.y.length / RATE - 1)); S.len = Math.max(1, Math.min(30, S.len));
+    const y = S.y.slice(Math.round(S.from * RATE), Math.round((S.from + S.len) * RATE));
+    $('from').value = S.from.toFixed(1); $('len').value = S.len.toFixed(1);
+    S.take = S.live = S.head = null;
+    try {
+      S.teacher = V.track(half(y));
+      if (!keepSa) { S.sa = V.suggestSa(S.teacher); if (!S.mySaSet) S.mySa = S.sa; }
+      label();
+      status('Ready');
+    } catch (e) { S.teacher = null; S.segs = []; status(e.message); }
+    player(audio, y, RATE);
+    save(); render();
+  }
+  function label() {
+    S.segs = V.segment(S.teacher, S.sa); S.cents = V.filled(S.teacher, S.sa); S.a = 0; S.b = S.segs.length - 1;
+    $('sa').value = S.sa.toFixed(1); $('mySa').value = S.mySa.toFixed(1);
+  }
+  async function open(blob, name, old) {
+    stop(); status('Opening…');
+    try {
+      const b = await new OfflineAudioContext(1, 1, RATE).decodeAudioData(await blob.arrayBuffer());
+      const y = new Float32Array(b.length);
+      for (let c = 0; c < b.numberOfChannels; c++) { const d = b.getChannelData(c); for (let i = 0; i < y.length; i++) y[i] += d[i] / b.numberOfChannels; }
+      S.y = y;
+    } catch (e) { status('This file could not be opened. Try mp3, m4a or wav.'); return; }
+    S.name = name; $('name').textContent = name; $('clip').hidden = false;
+    if (old) { S.from = old.from; S.len = old.len; S.sa = old.sa; S.mySa = old.mySa; S.mySaSet = true; }
+    else { S.mySaSet = false; S.len = Math.min(12, S.y.length / RATE); const first = S.y.findIndex((v) => Math.abs(v) > 0.03); S.from = Math.max(0, first / RATE - 0.3); }
+    peaks = null; useWindow(!!old);
+  }
+
+  // ---- Drawing ----
+  let peaks = null;
+  const fit = (cv) => {
+    const r = Math.min(2, devicePixelRatio || 1), w = cv.clientWidth, h = cv.clientHeight;
+    cv.width = w * r; cv.height = h * r;
+    const g = cv.getContext('2d'); g.scale(r, r);
+    return [g, w, h];
+  };
+  function drawOver() {
+    if ($('clip').hidden) return;
+    const [g, w, h] = fit($('over')), dur = S.y.length / RATE;
+    if (!peaks || peaks.length !== w) { const st = S.y.length / w; peaks = Array.from({ length: w }, (_, x) => { let m = 0; for (let i = Math.floor(x * st); i < (x + 1) * st; i += 16) m = Math.max(m, Math.abs(S.y[i] || 0)); return m; }); }
+    const top = Math.max(...peaks) || 1;
+    g.fillStyle = '#83405a'; g.fillRect(S.from / dur * w, 0, Math.max(3, S.len / dur * w), h);
+    g.fillStyle = '#f0cdd6'; peaks.forEach((p, x) => { const k = Math.max(1, p / top * (h - 8)); g.fillRect(x, (h - k) / 2, 1, k); });
+  }
+  const span = () => S.segs.length ? [S.segs[0].start * DT, S.segs[S.segs.length - 1].end * DT] : [0, 1];
+  function drawChart() {
+    const cv = $('chart'), [g, w, h] = fit(cv);
+    if (!S.segs.length) return;
+    const [t0, t1] = span(), X = (t) => (t - t0) / (t1 - t0) * w;
+    const inside = S.segs.flatMap((s) => [s.m.centre, ...s.m.pulls]);   // not brief tracking slips
+    const lo = inside.reduce((a, b) => Math.min(a, b)) - 200, hi = inside.reduce((a, b) => Math.max(a, b)) + 200;
+    const Y = (c) => Math.max(3, Math.min(h - 3, (hi - c) / (hi - lo) * h));
+    const chosen = S.a > 0 || S.b < S.segs.length - 1;
+    if (chosen) { g.fillStyle = '#4b1a2c'; const x = X(S.segs[S.a].start * DT); g.fillRect(x, 0, X(S.segs[S.b].end * DT) - x, h); }
+    // One guide line for each swara the teacher holds or reaches.
+    const used = new Set(S.segs.flatMap((s) => [s.m.centre, ...s.m.pulls]).map((c) => Math.round(c / 100) * 100));
+    g.font = '600 15px "Anek Latin",system-ui'; g.textBaseline = 'middle';
+    let lastY = -99;
+    const left = $('scroll').scrollLeft;
+    const guides = [...used].sort((a, b) => b - a).map((c) => [c, Y(c)]);
+    g.strokeStyle = '#5b2738'; g.lineWidth = 1;
+    for (const [, y] of guides) { g.beginPath(); g.moveTo(0, y); g.lineTo(w, y); g.stroke(); }
+    for (const s of S.segs) { const x = X(s.start * DT); g.beginPath(); g.moveTo(x, 0); g.lineTo(x, h); g.stroke(); }
+    const line = (pts, color, width, dash = []) => {
+      g.strokeStyle = color; g.lineWidth = width; g.setLineDash(dash); g.lineJoin = g.lineCap = 'round'; g.beginPath();
+      let on = false;
+      for (const p of pts) { if (!p) { on = false; continue; } const x = X(p[0]), y = Y(p[1]); on ? g.lineTo(x, y) : g.moveTo(x, y); on = true; }
+      g.stroke(); g.setLineDash([]);
+    };
+    const pts = [];
+    for (let i = S.segs[0].start; i < S.segs[S.segs.length - 1].end; i++) pts.push(isNaN(S.teacher.f0[i]) || S.cents[i] < lo || S.cents[i] > hi ? null : [i * DT, S.cents[i]]);
+    line(pts, '#8d6573', 11);
+    if (S.take && !S.live) S.take.lines.forEach((l) => line(l.pts, l.ok ? '#7ddcff' : '#ffa53d', 4, l.ok ? [] : [9, 7]));
+    if (S.live) {
+      const near = (i, ok) => S.live[i] && (S.live[i][2] === ok || (S.live[i + 1] && S.live[i + 1][2] === ok));
+      line(S.live.map((p, i) => (near(i, false) ? p : null)), '#ffa53d', 4, [9, 7]);
+      line(S.live.map((p, i) => (near(i, true) ? p : null)), '#7ddcff', 4);
+    }
+    if (S.head !== null) { g.fillStyle = '#fff'; g.fillRect(X(S.head) - 1, 0, 2, h); }
+    for (const [c, y] of guides) if (y - lastY >= 15) {
+      const t = pretty(V.swaraName(c)); g.fillStyle = '#2b0715cc'; g.fillRect(left, y - 9, g.measureText(t).width + 8, 18);
+      g.fillStyle = '#f0cdd6'; g.fillText(t, left + 4, y); lastY = y;
+    }
+  }
+  const SHORT = { missed: 'Missed', wrong_swara: 'Wrong', off_pitch: 'Off pitch', gamaka_missing: 'Missing', gamaka_count: 'Count', gamaka_shallow: 'Short pull', gamaka_wide: 'Over-pull', gamaka_added: 'Extra pull', too_short: 'Short', too_long: 'Long', extra: 'Extra', unclear: 'Unclear' };
+  function render() {
+    $('wide').style.width = S.segs.length ? Math.max($('scroll').clientWidth, (span()[1] - span()[0]) * 90, S.segs.length * 44) + 'px' : '100%';
+    drawOver(); drawChart();
+    const [t0, t1] = span(), box = $('names'), keep = document.activeElement?.dataset?.i;
+    box.replaceChildren(...S.segs.map((s, i) => {
+      const b = document.createElement('button'), r = S.take?.results[i], bad = r && r.issues.length;
+      b.dataset.i = i; b.style.left = (s.start * DT - t0) / (t1 - t0) * 100 + '%'; b.style.width = (s.end - s.start) * DT / (t1 - t0) * 100 + '%';
+      b.className = (r ? (bad ? 'bad ' : 'ok ') : '') + (i >= S.a && i <= S.b && (S.a > 0 || S.b < S.segs.length - 1) ? 'sel' : '');
+      b.append(pretty(s.name));
+      if (bad && (s.end - s.start) * DT / (t1 - t0) * $('wide').clientWidth > 58) { const m = document.createElement('small'); m.textContent = SHORT[r.issues[0][0]]; b.append(m); }
+      b.onclick = () => pick(i);
+      return b;
+    }));
+    if (keep !== undefined) box.children[keep]?.focus({ preventScroll: true });
+    $('setSa').hidden = !(S.segs.length > 1 && S.a === S.b);
+    $('hearMe').disabled = !S.take; $('go').disabled = $('hearT').disabled = !S.segs.length;
+    const list = S.take ? S.take.results.map((r, i) => ({ r, i })).filter((x) => x.r) : [], ok = list.filter((x) => !x.r.issues.length).length;
+    $('score').textContent = list.length ? ok + ' of ' + list.length : '';
+    $('notes').replaceChildren(...(S.take && !S.take.same ? [li('Quite different from this phrase.')] : []), ...list.filter((x) => x.r.issues.length).map(({ r, i }) => li(pretty(S.segs[i].name + ': ' + r.issues.map((x) => x[1]).join(', ')))));
+  }
+  const li = (t) => { const e = document.createElement('li'); e.textContent = t; return e; };
+  // Tap one swara, then another, to choose everything between them.
+  function pick(i) {
+    if (S.phase) stop();
+    if (S.a === S.b && i !== S.a && S.segs.length > 1) { const o = S.a; S.a = Math.min(o, i); S.b = Math.max(o, i); } else { S.a = S.b = i; }
+    render();
+  }
+
+  // ---- Microphone ----
+  let mic = null;
+  async function getMic() {
+    if (mic && mic.stream.active) { await mic.ctx.resume(); return mic; }
+    if (!navigator.mediaDevices?.getUserMedia) throw new Error('No microphone here. Open this page in a browser.');
+    let stream;
+    try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } }); }
+    catch (e) { throw new Error(e.name === 'NotFoundError' ? 'No microphone found.' : 'Microphone blocked. Allow it, or open this page in a browser.'); }
+    const ctx = new AudioContext(), node = ctx.createScriptProcessor(1024, 1, 1), step = ctx.sampleRate / V.SR;
+    mic = { stream, ctx, on: false, y: new Float32Array(V.SR * 90), n: 0, raw: [], pos: 0 };
+    node.onaudioprocess = (e) => {
+      if (!mic?.on) return;
+      const d = e.inputBuffer.getChannelData(0).slice();
+      mic.raw.push(d);
+      while (mic.pos < d.length && mic.n < mic.y.length) {       // average down to 16 kHz
+        const i = Math.floor(mic.pos), end = Math.min(d.length, Math.max(i + 1, Math.floor(mic.pos + step)));
+        let s = 0; for (let k = i; k < end; k++) s += d[k];
+        mic.y[mic.n++] = s / (end - i); mic.pos += step;
+      }
+      mic.pos -= d.length;
+    };
+    ctx.createMediaStreamSource(stream).connect(node); node.connect(ctx.destination);
+    await ctx.resume();
+    return mic;
+  }
+  const listen = () => { mic.n = 0; mic.raw = []; mic.pos = 0; mic.on = true; };
+  const closeMic = () => { if (mic) { mic.on = false; mic.stream.getTracks().forEach((t) => t.stop()); mic.ctx.close(); mic = null; } };
+  // Newly heard frames, as pitches in Hz (NaN when quiet or unclear).
+  function* heard(from) {
+    for (let f = from; f * V.HOP + 400 < mic.n; f++) {
+      let s = 0; const c = f * V.HOP;
+      for (let i = Math.max(0, c - 128); i < c + 128; i++) s += mic.y[i] ** 2;
+      yield Math.sqrt(s / 256) > 0.003 ? V.pitchNow(mic.y, c) : NaN;
+    }
+  }
+
+  // ---- Practice ----
+  const speed = () => +$('speed').value, along = () => $('along').getAttribute('aria-pressed') === 'true', looping = () => $('loop').getAttribute('aria-pressed') === 'true';
+  // Rough live guide. Find how early or late the last moments are overall, then judge this pitch at that timing.
+  const recent = [];
+  const matches = (t, cents) => {
+    const i = Math.round(t / DT), first = S.segs[S.a].start, last = S.segs[S.b].end - 1, room = 60 * +$('strict').value;
+    const want = (k) => S.cents[Math.max(first, Math.min(last, k))];
+    recent.push([i, cents]); if (recent.length > 120) recent.shift();
+    let best = Infinity, late = 0;
+    for (let d = -15; d <= 50; d++) {
+      let cost = Math.abs(d) * 0.3;
+      for (let n = recent.length - 1; n >= 0; n -= 3) cost += Math.min(200, Math.abs(want(recent[n][0] - d) - recent[n][1])) / 20;
+      if (cost < best) { best = cost; late = d; }
+    }
+    for (let k = -4; k <= 4; k++) if (Math.abs(want(i - late + k) - cents) <= room) return true;
+    return false;
+  };
+  // Three clicks, so both can start together.
+  async function countIn(run) {
+    for (let n = 3; n > 0 && run === S.run; n--) {
+      status(String(n));
+      const o = mic.ctx.createOscillator(), g = mic.ctx.createGain(), t = mic.ctx.currentTime;
+      o.frequency.value = 1000; g.gain.setValueAtTime(0.25, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.06);
+      o.connect(g).connect(mic.ctx.destination); o.start(t); o.stop(t + 0.07);
+      await wait(700);
+    }
+  }
+  const frame = () => new Promise((r) => { const t = setTimeout(r, 60); requestAnimationFrame(() => { clearTimeout(t); r(); }); });
+  function stop() { S.run++; S.phase = ''; audio.pause(); mine.pause(); closeMic(); S.live = S.head = null; $('go').textContent = 'Start'; }
+  const mine = new Audio();
+  async function play(el, t0, t1, rate, run, each) {
+    el.pause(); el.preservesPitch = true; el.playbackRate = rate; el.currentTime = t0;
+    await el.play();
+    while (run === S.run && !el.ended && el.currentTime < t1) { each(el.currentTime); await frame(); }
+    el.pause();
+  }
+  async function cycle() {
+    const run = ++S.run, alive = () => run === S.run;
+    audio.pause(); mine.pause();
+    $('go').textContent = 'Stop'; S.phase = 'wait'; status('Allow the microphone');
+    try { await getMic(); } catch (e) { if (alive()) { stop(); status(e.message); } return; }
+    let n = 0;
+    try {
+      while (alive()) {
+        n++;
+        const t0 = S.segs[S.a].start * DT, t1 = S.segs[S.b].end * DT, together = along(), rate = speed(), want = (t1 - t0) / rate;
+        let done = 0, start = -1, lastHeard = 0, over = false;
+        const pull = () => {
+          for (const f of heard(done)) {
+            if (!isNaN(f)) { if (start < 0) start = done; lastHeard = done; }
+            if (together || start >= 0) { const t = t0 + (done - (together ? 0 : start)) * DT * rate; const c = 1200 * Math.log2(f / S.mySa); S.live.push(isNaN(f) || t > t1 ? null : [t, c, matches(t, c)]); }
+            done++;
+          }
+        };
+        const show = (t) => { S.head = t; const s = $('scroll'), x = (t - span()[0]) / (span()[1] - span()[0]) * $('wide').clientWidth; if (x > s.scrollLeft + s.clientWidth - 60 || x < s.scrollLeft) s.scrollLeft = x - 60; drawChart(); };
+        if (together) {
+          S.phase = 'you'; await countIn(run); if (!alive()) return;
+          status('Together, try ' + n); S.live = []; recent.length = 0; listen();
+          await play(audio, t0, t1, rate, run, (t) => { pull(); show(t); });
+          if (!alive()) return;
+          await wait(400); if (!alive()) return; pull();
+        } else {
+          S.phase = 'teacher'; status('Teacher'); S.live = null;
+          await play(audio, t0, t1, rate, run, show);
+          if (!alive()) return;
+          await wait(250); if (!alive()) return;
+          S.phase = 'you'; status('Your turn, try ' + n); $('go').textContent = 'Done'; S.live = []; recent.length = 0; listen(); S.finish = false;
+          const began = performance.now();
+          while (alive() && !over) {
+            await frame(); if (!alive()) return; pull();
+            const t = start < 0 ? 0 : (done - start) * DT, quiet = (done - lastHeard) * DT;
+            show(Math.min(t1, t0 + t * rate));
+            over = S.finish || (start < 0 ? performance.now() - began > 12000 : (quiet > 1 && t > 0.8 * want) || quiet > 4 || t > 1.5 * want + 1.5);
+          }
+          if (!alive()) return;
+        }
+        mic.on = false; $('go').textContent = 'Stop'; S.live = S.head = null;
+        if (start < 0) { stop(); render(); status('Nothing heard'); return; }
+        const good = grade();
+        if (good) { stop(); render(); status('Matched, try ' + n); return; }
+        render(); status('Try ' + n);
+        if (!looping()) { stop(); render(); status('Try ' + n); return; }
+        S.phase = 'wait'; await wait(2200);
+      }
+    } catch (e) { if (alive()) { stop(); render(); status('Something went wrong: ' + e.message); } }
+  }
+  function grade() {
+    const y = mic.y.slice(0, mic.n), raw = new Float32Array(mic.raw.reduce((n, d) => n + d.length, 0));
+    let o = 0; for (const d of mic.raw) { raw.set(d, o); o += d.length; }
+    player(mine, raw, mic.ctx.sampleRate);
+    const all = S.segs.map(() => null);
+    try {
+      const st = V.track(y), segs = S.segs.slice(S.a, S.b + 1), r = V.compare(S.teacher, S.sa, st, S.mySa, { segments: segs, k: +$('strict').value });
+      const lines = [];
+      r.results.forEach((x, i) => {
+        all[S.a + i] = x;
+        if (!x.span) return;
+        const pts = [];
+        for (let f = x.span[0]; f < x.span[1]; f++) { const w = r.warp[f - r.studentStart]; pts.push(isNaN(st.f0[f]) || w === undefined ? null : [(r.teacherStart + w) * DT, r.cents[f]]); }
+        lines.push({ ok: !x.issues.length, pts });
+      });
+      S.take = { results: all, lines, a: S.a, b: S.b, same: r.samePhrase };
+      return r.results.every((x) => !x.issues.length);
+    } catch (e) {
+      S.segs.forEach((_, i) => { if (i >= S.a && i <= S.b) all[i] = { issues: [['unclear', 'not clear enough to judge']] }; });
+      S.take = { results: all, lines: [], a: S.a, b: S.b, same: true };
+      return false;
+    }
+  }
+  const hear = async (el, t0, t1, rate) => { stop(); const run = S.run; render(); try { await play(el, t0, t1, rate, run, (t) => { if (el === audio) { S.head = t; drawChart(); } }); } catch (e) { status('Sound could not play.'); } if (run === S.run) { S.head = null; drawChart(); } };
+
+  // ---- Controls ----
+  $('go').onclick = () => { if (S.phase === 'you' && !along()) S.finish = true; else if (S.phase) { stop(); render(); status('Ready'); } else cycle(); };
+  $('hearT').onclick = () => hear(audio, S.segs[S.a].start * DT, S.segs[S.b].end * DT, speed());
+  // Play the part of the last try that belongs to the chosen swaras.
+  $('hearMe').onclick = () => { const s = S.take.results.slice(S.a, S.b + 1).filter((r) => r?.span).map((r) => r.span); if (s.length) hear(mine, s[0][0] * DT, s[s.length - 1][1] * DT, 1); };
+  $('all').onclick = () => { if (S.phase) stop(); S.a = 0; S.b = S.segs.length - 1; render(); };
+  for (const id of ['loop', 'along']) $(id).onclick = () => { const b = $(id), on = b.getAttribute('aria-pressed') !== 'true'; b.setAttribute('aria-pressed', on); if (id === 'along') { if (S.phase) { stop(); render(); } status(on ? 'Use headphones' : 'Ready'); } };
+  $('file').onchange = async (e) => { const f = e.target.files[0]; if (!f) return; await open(f, f.name); store('readwrite', (s) => s.put(f, 'clip')); e.target.value = ''; };
+  const moved = () => { stop(); S.from = +$('from').value || 0; S.len = +$('len').value || 12; useWindow(true); };
+  $('from').onchange = moved; $('len').onchange = moved;
+  const setSa = (hz) => { if (!(hz >= 50 && hz <= 600) || !S.teacher) return; stop(); S.sa = hz; if (!S.mySaSet) S.mySa = hz; S.take = null; label(); save(); render(); status('Ready'); };
+  $('sa').onchange = () => setSa(+$('sa').value);
+  $('setSa').onclick = () => { const c = S.segs[S.a].m.centre; let hz = S.sa * 2 ** (c / 1200); while (hz > 260) hz /= 2; while (hz < 90) hz *= 2; setSa(hz); };
+  $('mySa').onchange = () => { const v = +$('mySa').value; if (v >= 50 && v <= 600) { S.mySa = v; S.mySaSet = true; save(); } };
+  $('findSa').onclick = async () => {
+    stop(); const run = S.run; S.phase = 'wait'; $('go').textContent = 'Stop'; status('Pluck your Sa');
+    try {
+      await getMic(); if (run !== S.run) return; listen();
+      const f = []; let done = 0;
+      for (let i = 0; i < 80 && f.length < 80; i++) { await wait(100); if (run !== S.run) return; for (const x of heard(done)) { done++; if (!isNaN(x)) f.push(x); } }
+      stop(); render();
+      if (f.length < 40) { status('Sa was not clear. Try again.'); return; }
+      let hz = V.median(f); while (hz > S.sa * Math.SQRT2) hz /= 2; while (hz < S.sa / Math.SQRT2) hz *= 2;
+      S.mySa = hz; S.mySaSet = true; $('mySa').value = hz.toFixed(1); save(); status('Your Sa is ' + hz.toFixed(1) + ' Hz');
+    } catch (e) { if (run === S.run) { stop(); status(e.message); } }
+  };
+  $('chart').onclick = (e) => { const r = $('chart').getBoundingClientRect(), [t0, t1] = span(), t = t0 + (e.clientX - r.left) / r.width * (t1 - t0), i = S.segs.findIndex((s) => t < s.end * DT); if (i >= 0) pick(i); };
+  $('scroll').onscroll = drawChart;
+  let grab = null;
+  const at = (e) => { const r = $('over').getBoundingClientRect(); return Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * S.y.length / RATE; };
+  $('over').onpointerdown = (e) => { grab = at(e); $('over').setPointerCapture(e.pointerId); };
+  $('over').onpointermove = (e) => { if (grab === null) return; const t = at(e); if (Math.abs(t - grab) > 1) { S.from = Math.min(t, grab); S.len = Math.min(30, Math.abs(t - grab)); drawOver(); } };
+  $('over').onpointerup = (e) => { if (grab === null) return; const t = at(e); if (Math.abs(t - grab) <= 1) S.from = t; grab = null; stop(); useWindow(true); };
+  $('over').onpointercancel = () => { grab = null; };
+  const ro = new ResizeObserver(() => render()); ro.observe($('scroll'));
+
+  // ---- Start ----
+  // The last clip opened here, else sample.mp3 beside the page, else a synthesized phrase.
+  (async () => {
+    status('Opening…');
+    const f = await store('readonly', (s) => s.get('clip')), o = saved();
+    if (S.y) return;
+    if (f) { await open(f, f.name || 'Clip', o.name === f.name ? o : null); if (S.y) return; }
+    try {
+      const r = await fetch('sample.mp3');
+      if (r.ok) { const b = await r.blob(); if (!S.y) await open(b, 'Bho Shambho', { from: 0, len: 10, sa: 156.5, mySa: o.mySa || 156.5 }); }
+    } catch (e) {}
+    if (!S.y) { S.y = sample(); S.name = 'Sample'; $('name').textContent = 'Sample'; S.len = S.y.length / RATE; S.sa = S.mySa = 146.8; useWindow(true); }
+  })();
+}

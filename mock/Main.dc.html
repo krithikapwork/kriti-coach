@@ -1,0 +1,250 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Live practice</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Anek+Latin:wght@400;500;600;700&display=swap">
+<style>
+body{margin:0;background:#4a0d24}
+a{color:#ffd9a0}a:hover{color:#fff}
+button{font:inherit;cursor:pointer}
+button:focus-visible{outline:3px solid #fff;outline-offset:2px}
+</style>
+</helmet>
+<div style="min-height: 100vh; box-sizing: border-box; background: #4a0d24; color: #fff; font-family: 'Anek Latin', system-ui, sans-serif; font-size: 17px; line-height: 1.45; padding: 28px clamp(16px, 4vw, 48px) 36px; display: flex; flex-direction: column; gap: 20px">
+  <div style="display: flex; flex-wrap: wrap; gap: 16px 32px; align-items: flex-end; justify-content: space-between">
+    <div>
+      <h1 style="margin: 0; font-size: 38px; line-height: 1.05; font-weight: 600">Practice</h1>
+    </div>
+    <div style="display: flex; flex-wrap: wrap; gap: 8px">
+      <sc-for list="{{ modes }}" as="m" hint-placeholder-count="2">
+        <button type="button" aria-pressed="{{ m.on }}" onClick="{{ m.pick }}" style="min-height: 44px; padding: 0 18px; border-radius: 22px; border: 1px solid #c98a9c; background: {{ m.bg }}; color: {{ m.fg }}; font-weight: 500">{{ m.label }}</button>
+      </sc-for>
+    </div>
+  </div>
+
+  <div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center">
+    <sc-for list="{{ phrases }}" as="m" hint-placeholder-count="3">
+      <button type="button" aria-pressed="{{ m.on }}" onClick="{{ m.pick }}" style="min-height: 44px; padding: 0 18px; border-radius: 22px; border: 1px solid #c98a9c; background: {{ m.bg }}; color: {{ m.fg }}; font-weight: 500">{{ m.label }}</button>
+    </sc-for>
+  </div>
+
+  <div style="background: #2b0715; border-radius: 14px; padding: 18px clamp(10px, 2vw, 24px) 20px">
+    <div style="display: flex; flex-wrap: wrap; gap: 8px 28px; align-items: center; justify-content: space-between; min-height: 32px">
+      <div aria-live="polite" style="font-size: 22px; font-weight: 600">{{ status }}</div>
+      <div style="display: flex; flex-wrap: wrap; gap: 6px 22px; font-size: 15px; color: #f3dbe1">
+        <span style="display: flex; align-items: center; gap: 8px"><span style="width: 26px; height: 12px; border-radius: 6px; background: #8d6573"></span>Teacher</span>
+        <span style="display: flex; align-items: center; gap: 8px"><span style="width: 26px; height: 4px; background: #7ddcff"></span>Match</span>
+        <span style="display: flex; align-items: center; gap: 8px"><span style="width: 26px; height: 0; border-top: 4px dashed #ffa53d"></span>Different</span>
+      </div>
+    </div>
+    <div style="display: grid; grid-template-columns: 30px minmax(0, 1fr); margin-top: 14px">
+      <div style="position: relative; height: 400px">
+        <sc-for list="{{ lines }}" as="l" hint-placeholder-count="7">
+          <div style="position: absolute; left: 0; top: {{ l.top }}; transform: translateY(-50%); font-size: 16px; font-weight: 600; color: #f0cdd6">{{ l.name }}</div>
+        </sc-for>
+      </div>
+      <div style="position: relative; height: 400px">
+        <sc-for list="{{ lines }}" as="l" hint-placeholder-count="7">
+          <div style="position: absolute; left: 0; right: 0; top: {{ l.top }}; height: 1px; background: #5b2738"></div>
+        </sc-for>
+        <sc-for list="{{ cols }}" as="c" hint-placeholder-count="7">
+          <div style="position: absolute; top: 0; bottom: 0; left: {{ c.left }}; width: {{ c.width }}; background: {{ c.bg }}; border-left: 1px solid #5b2738; box-sizing: border-box"></div>
+        </sc-for>
+        <svg role="img" aria-label="Pitch curve of the teacher with the student's curve drawn over it" viewBox="0 0 1000 1000" preserveAspectRatio="none" style="position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible" fill="none" stroke-linejoin="round" stroke-linecap="round">
+          <path d="{{ teacherAll }}" stroke="#8d6573" stroke-width="13" vector-effect="non-scaling-stroke"></path>
+          <path d="{{ teacherNow }}" stroke="#ffe3ea" stroke-width="13" vector-effect="non-scaling-stroke"></path>
+          <path d="{{ good }}" stroke="#7ddcff" stroke-width="4" vector-effect="non-scaling-stroke"></path>
+          <path d="{{ now }}" stroke="#ffffff" stroke-width="4" vector-effect="non-scaling-stroke"></path>
+          <path d="{{ bad }}" stroke="#ffa53d" stroke-width="4.5" stroke-dasharray="9 7" vector-effect="non-scaling-stroke"></path>
+        </svg>
+        <div style="position: absolute; top: -6px; bottom: -6px; left: {{ headLeft }}; width: 2px; background: #fff"></div>
+        <div onPointerDown="{{ dragStart }}" onPointerMove="{{ dragMove }}" onPointerUp="{{ dragEnd }}" onPointerCancel="{{ dragEnd }}" style="position: absolute; inset: 0; cursor: ew-resize; touch-action: pan-y"></div>
+      </div>
+      <div></div>
+      <div style="display: flex; margin-top: 12px">
+        <sc-for list="{{ cols }}" as="c" hint-placeholder-count="7">
+          <button type="button" aria-label="{{ c.aria }}" onClick="{{ c.pick }}" style="box-sizing: border-box; width: {{ c.width }}; min-height: 58px; padding: 6px 0; border: 0; border-top: 4px {{ c.edge }}; background: {{ c.bg }}; color: #fff; display: flex; flex-direction: column; align-items: center; line-height: 1.2">
+            <span style="font-size: 22px; font-weight: 600">{{ c.name }}</span>
+            <span style="font-size: 14px; color: {{ c.markColor }}">{{ c.mark }}</span>
+          </button>
+        </sc-for>
+      </div>
+    </div>
+  </div>
+
+  <div style="display: flex; flex-wrap: wrap; gap: 12px; align-items: center">
+    <button type="button" onClick="{{ toggle }}" style="min-height: 52px; min-width: 190px; padding: 0 28px; border: 0; border-radius: 26px; background: #ffa53d; color: #2b0715; font-size: 19px; font-weight: 700">{{ playLabel }}</button>
+    <button type="button" onClick="{{ whole }}" style="min-height: 52px; padding: 0 22px; border-radius: 26px; border: 1px solid #c98a9c; background: transparent; color: #fff; font-weight: 500">Whole phrase</button>
+    <button type="button" aria-pressed="{{ loop.on }}" onClick="{{ loop.pick }}" style="min-height: 52px; padding: 0 22px; border-radius: 26px; border: 1px solid #c98a9c; background: {{ loop.bg }}; color: {{ loop.fg }}; font-weight: 500">Loop</button>
+    <button type="button" aria-pressed="{{ sound.on }}" onClick="{{ sound.pick }}" style="min-height: 52px; padding: 0 22px; border-radius: 26px; border: 1px solid #c98a9c; background: {{ sound.bg }}; color: {{ sound.fg }}; font-weight: 500">{{ sound.label }}</button>
+    <div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-left: auto">
+            <sc-for list="{{ speeds }}" as="m" hint-placeholder-count="3">
+        <button type="button" aria-pressed="{{ m.on }}" onClick="{{ m.pick }}" style="min-height: 44px; min-width: 60px; padding: 0 12px; border-radius: 22px; border: 1px solid #c98a9c; background: {{ m.bg }}; color: {{ m.fg }}; font-weight: 500">{{ m.label }}</button>
+      </sc-for>
+    </div>
+  </div>
+
+  <div style="display: flex; flex-wrap: wrap; gap: 20px 40px; border-top: 1px solid #83405a; padding-top: 20px">
+    <div style="flex: 1 1 200px">
+      <div style="font-size: 44px; line-height: 1; font-weight: 600">{{ score }}</div>
+      <div style="color: #f0cdd6; margin-top: 6px">{{ scoreNote }}</div>
+    </div>
+    <div style="flex: 3 1 420px; min-width: 0">
+      <sc-for list="{{ notes }}" as="n" hint-placeholder-count="1">
+        <p style="margin: 0 0 6px; font-size: 20px; max-width: 60ch">{{ n.text }}</p>
+      </sc-for>
+    </div>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":940}}'>
+const PHRASES = [{"label":"Dha pulls","names":["P","D","P","M","P","D","Ṡ"],"dur":5.02,"t":[711,711,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,761,901,911,911,911,921,931,951,961,971,981,991,1001,1001,1001,1001,991,981,971,961,951,941,921,921,911,901,901,911,921,941,971,1001,1041,1081,1111,1141,1171,1191,1201,1201,1191,1171,1151,1111,1081,1051,1011,971,951,921,911,911,911,941,971,1021,1071,1141,1201,1251,1311,1351,1381,1391,1391,1381,1351,1311,1261,1201,1141,1081,1021,981,961,741,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,571,511,501,501,501,501,501,501,501,501,501,501,501,501,501,501,501,501,501,501,501,501,581,691,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,881,901,921,941,971,1001,1041,1081,1121,1151,1181,1191,1191,1191,1171,1141,1111,1071,1031,991,961,931,911,911,911,931,951,981,1021,1061,1111,1141,1171,1191,1191,1191,1181,1161,1121,1091,1051,1011,971,941,941,1191,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201],"s":[[701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,761,881,901,911,911,921,931,951,961,971,981,991,1001,1001,1001,1001,991,981,971,961,951,941,921,921,911,901,901,901,911,911,921,931,951,961,971,981,991,1001,1001,1001,1001,991,981,971,961,951,941,921,921,911,901,901,911,921,941,971,1011,1041,1081,1111,1141,1171,1191,1201,1201,1191,1171,1151,1121,1081,1051,1011,981,951,931,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,561,511,501,501,501,501,501,501,501,501,501,501,501,501,501,501,501,501,501,501,501,501,541,691,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,871,891,901,911,921,931,941,961,981,991,1011,1031,1051,1081,1091,1111,1131,1151,1161,1171,1191,1191,1201,1201,1201,1191,1191,1181,1171,1151,1131,1121,1101,1081,1061,1041,1021,1001,981,961,941,931,921,911,911,1191,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201],[711,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,781,881,901,911,911,921,931,951,961,971,981,991,1001,1001,1001,1001,991,981,971,961,951,941,921,921,911,901,901,911,921,941,971,1001,1041,1081,1111,1141,1171,1191,1201,1201,1191,1171,1151,1111,1081,1051,1011,971,951,921,911,911,911,921,941,971,1001,1041,1081,1111,1141,1171,1191,1201,1201,1191,1171,1151,1121,1081,1051,1011,981,951,931,761,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,581,511,501,501,501,501,501,501,501,501,501,501,501,501,501,501,501,501,501,501,501,501,561,681,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,871,901,921,941,971,1011,1041,1081,1121,1151,1181,1191,1191,1191,1171,1141,1111,1071,1031,991,951,931,911,911,911,931,951,991,1031,1061,1101,1141,1171,1191,1191,1191,1181,1161,1131,1091,1051,1011,971,941,941,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201],[711,711,711,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,741,901,901,911,911,921,931,951,961,971,981,991,1001,1001,1001,1001,991,981,971,961,951,941,921,921,911,901,901,911,921,941,971,1001,1041,1081,1111,1141,1171,1191,1201,1201,1191,1171,1151,1121,1081,1051,1011,971,951,921,911,911,911,941,971,1021,1071,1141,1201,1251,1311,1351,1381,1391,1391,1381,1351,1311,1261,1201,1141,1081,1021,981,951,751,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,571,511,501,501,501,501,501,501,501,501,501,501,501,501,501,501,501,501,501,501,501,501,611,691,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,871,911,921,941,971,1001,1041,1081,1121,1151,1181,1191,1191,1191,1171,1141,1111,1071,1031,991,961,931,911,911,911,931,951,981,1021,1061,1111,1141,1171,1191,1191,1191,1181,1161,1121,1091,1051,1011,971,941,941,1191,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201,1201]],"x":[[0,["Short pull","D: pull 2 should reach Ṡ, yours reached N; pull 3 should reach Ṙ, yours reached Ṡ."],0,0,0,["Pull count","D: the teacher pulls 2 times and you pulled 1 time."],0],[0,["Short pull","D: pull 3 should reach Ṙ, yours reached Ṡ."],0,0,0,0,0],[0,0,0,0,0,0,0]],"g":[[0.0,0.46],[0.46,1.95],[1.95,2.41],[2.41,2.86],[2.86,3.31],[3.31,4.21],[4.21,5.02]]},{"label":"2 and 3 pulls","names":["S","G","M","P","M","G","R","S"],"dur":4.67,"t":[11,11,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,261,301,311,331,351,381,411,441,471,491,501,501,491,471,441,421,391,361,331,321,311,311,311,331,361,381,411,441,471,491,501,501,491,471,451,421,391,361,331,331,491,501,501,501,501,501,501,501,501,501,501,501,501,501,501,501,501,501,501,501,661,711,731,761,811,871,921,961,981,991,981,951,911,861,801,761,721,711,721,741,781,831,881,931,971,991,991,971,941,891,841,781,741,721,711,721,751,801,851,901,951,981,991,991,961,931,871,821,771,741,531,501,501,501,501,501,501,501,501,501,501,501,501,501,501,501,501,501,501,501,431,311,311,321,331,351,371,391,411,431,461,471,481,491,501,501,491,481,461,451,431,411,381,361,341,331,321,311,221,201,201,201,201,201,201,201,201,201,201,201,201,201,201,201,201,201,201,161,41,11,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],"s":[[11,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,251,301,301,311,311,321,331,351,361,381,391,411,421,441,451,461,481,481,491,501,501,501,501,491,481,481,471,451,441,421,411,391,381,361,351,341,331,321,311,321,491,501,501,501,501,501,501,501,501,501,501,501,501,501,501,501,501,501,501,501,661,701,721,731,761,791,821,861,891,931,961,981,991,1001,991,981,961,931,901,861,831,791,761,731,721,711,711,711,731,761,791,821,861,901,931,961,981,991,1001,991,981,961,931,901,861,831,791,761,731,721,531,501,501,501,501,501,501,501,501,501,501,501,501,501,501,501,501,501,501,501,371,321,311,321,331,351,371,391,411,431,461,471,481,491,501,501,491,481,461,451,431,411,381,361,341,331,311,301,221,211,201,201,201,201,201,201,201,201,201,201,201,201,201,201,201,201,201,181,31,11,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],[11,11,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,271,301,311,331,351,381,411,441,471,491,501,501,491,471,441,421,391,361,331,321,311,311,311,331,361,381,411,441,471,491,501,501,491,471,451,421,391,361,331,331,491,501,501,501,501,501,501,501,501,501,501,501,501,501,501,501,501,501,501,501,671,701,711,731,761,791,821,861,891,931,961,981,991,1001,991,981,961,931,901,861,831,791,761,731,721,711,711,711,731,761,791,821,861,901,931,961,981,991,1001,991,981,961,931,901,861,821,791,761,731,721,531,511,501,501,501,501,501,501,501,501,501,501,501,501,501,501,501,501,501,501,421,321,311,321,331,351,371,391,411,431,461,471,481,491,501,501,491,481,461,451,431,411,381,361,341,331,311,291,221,211,201,201,201,201,201,201,201,201,201,201,201,201,201,201,201,201,201,181,21,11,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,11,271,301,311,331,351,381,411,441,471,491,501,501,491,471,441,421,391,361,331,321,311,311,311,331,361,381,411,441,471,491,501,501,491,471,441,421,391,361,331,331,501,501,501,501,501,501,501,501,501,501,501,501,501,501,501,501,501,501,501,501,671,701,731,761,811,871,921,961,981,991,981,951,911,861,801,761,721,711,721,741,781,831,881,931,971,991,991,971,941,891,841,781,741,721,711,721,751,801,851,901,951,981,991,991,961,931,871,821,771,741,551,511,501,501,501,501,501,501,501,501,501,501,501,501,501,501,501,501,501,501,401,311,311,321,331,351,371,391,411,431,451,471,481,491,501,501,491,481,461,451,431,411,381,361,341,331,311,291,221,211,201,201,201,201,201,201,201,201,201,201,201,201,201,201,201,201,201,151,31,11,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1]],"x":[[0,["Pull count","G: the teacher pulls 2 times and you pulled 1 time."],0,["Pull count","P: the teacher pulls 3 times and you pulled 2 times."],0,0,0,0],[0,0,0,["Pull count","P: the teacher pulls 3 times and you pulled 2 times."],0,0,0,0],[0,0,0,0,0,0,0,0]],"g":[[0.0,0.4],[0.4,1.21],[1.21,1.61],[1.61,2.6],[2.6,3.01],[3.01,3.55],[3.55,3.95],[3.95,4.67]]},{"label":"G to Ġ","names":["G","Ġ","G","M","P","G","R","S"],"dur":4.56,"t":[301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,1501,1501,1501,1501,1501,1501,1501,1501,1501,1501,1501,1501,1501,1501,1501,1501,1501,1501,1501,1501,1501,1501,1501,1501,1501,1501,1501,1501,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,351,491,501,501,501,501,501,501,501,501,501,501,501,501,501,501,501,501,501,501,571,681,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,691,341,341,361,411,451,481,481,471,421,381,341,321,321,351,391,441,481,481,481,441,391,351,311,311,341,381,441,471,481,481,451,401,351,321,321,331,381,421,461,491,491,461,411,371,251,211,201,201,201,201,201,201,201,201,201,201,201,201,201,201,201,201,201,201,201,201,201,51,11,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],"s":[[301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,361,501,501,501,501,501,501,501,501,501,501,501,501,501,501,501,501,501,501,501,551,681,691,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,661,331,321,331,351,381,391,391,381,361,341,321,311,311,321,351,371,391,391,391,371,351,321,311,311,321,341,371,391,391,391,371,351,331,311,311,321,341,361,381,391,391,381,361,331,271,211,201,201,201,201,201,201,201,201,201,201,201,201,201,201,201,201,201,201,201,201,201,41,21,11,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],[301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,1451,1451,1451,1451,1451,1451,1451,1451,1451,1451,1451,1451,1451,1451,1451,1451,1451,1451,1451,1451,1451,1451,1451,1451,1451,1451,1451,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,371,481,501,501,501,501,501,501,501,501,501,501,501,501,501,501,501,501,501,501,521,691,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,661,331,331,361,411,461,481,481,471,431,381,331,321,321,351,401,451,481,491,481,441,391,341,321,321,341,381,431,471,481,481,451,411,351,321,321,331,371,421,471,491,491,461,411,361,251,211,201,201,201,201,201,201,201,201,201,201,201,201,201,201,201,201,201,201,201,201,201,71,21,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],[311,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,1501,1501,1501,1501,1501,1501,1501,1501,1501,1501,1501,1501,1501,1501,1501,1501,1501,1501,1501,1501,1501,1501,1501,1501,1501,1501,1501,1501,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,351,491,501,501,501,501,501,501,501,501,501,501,501,501,501,501,501,501,501,501,561,681,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,651,341,341,361,411,451,481,481,471,421,381,341,321,321,351,391,441,481,481,481,441,391,351,311,311,341,381,441,471,481,481,451,401,351,321,321,331,381,421,461,491,491,461,411,371,331,211,201,201,201,201,201,201,201,201,201,201,201,201,201,201,201,201,201,201,201,201,201,51,11,11,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1]],"x":[[0,["Wrong swara","Ġ: you played G instead."],0,0,0,["Short pull","G: pull 1 should reach M, yours reached G; pull 2 should reach M, yours reached G; pull 3 should reach M, yours reached G; pull 4 should reach M, yours reached G."],0,0],[0,["Off pitch","Ġ: you are flat by about 50 cents."],0,0,0,0,0,0],[0,0,0,0,0,0,0,0]],"g":[[0.0,0.49],[0.49,1.05],[1.05,1.49],[1.49,1.9],[1.9,2.4],[2.4,3.29],[3.29,3.74],[3.74,4.56]]},{"label":"Enna Thavam style","names":["G","M","P","G","Ġ","R","Ṇ","S"],"dur":4.67,"t":[301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,471,491,501,501,501,501,501,501,501,501,501,501,501,501,501,501,501,501,501,501,651,681,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,671,341,341,361,411,461,481,481,471,431,381,331,321,321,351,401,441,481,491,471,441,391,351,321,321,341,391,431,471,481,481,451,401,351,321,321,331,371,421,461,491,491,461,411,371,371,371,1501,1501,1501,1501,1501,1501,1501,1501,1501,1501,1501,1501,1501,1501,1501,1501,1501,1501,1501,1501,201,201,201,201,201,201,201,201,201,201,201,201,201,201,201,201,201,201,201,201,201,-129,-189,-199,-199,-199,-199,-199,-199,-199,-199,-199,-199,-199,-199,-199,-199,-199,-199,-199,-199,-199,-199,-199,-199,-199,-199,-199,-159,-9,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,11],"s":[[301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,481,491,501,501,501,501,501,501,501,501,501,501,501,501,501,501,501,501,501,501,651,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,671,321,321,331,361,381,391,391,381,361,341,321,311,311,321,351,371,391,391,391,371,351,321,311,311,321,341,371,381,391,391,371,351,331,311,311,321,341,361,381,391,391,381,361,331,331,311,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,271,221,201,201,201,201,201,201,201,201,201,201,201,201,201,201,201,201,201,201,201,201,201,-59,-229,-249,-249,-249,-249,-249,-249,-249,-249,-249,-249,-249,-249,-249,-249,-249,-249,-249,-249,-249,-249,-249,-249,-249,-249,-249,-179,-29,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],[301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,471,501,501,501,501,501,501,501,501,501,501,501,501,501,501,501,501,501,501,501,651,691,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,671,331,321,331,361,381,391,391,381,361,341,321,311,311,321,351,371,391,391,391,371,351,321,311,311,321,341,371,381,391,391,371,351,331,311,311,321,341,361,381,391,391,381,361,331,331,331,1501,1501,1501,1501,1501,1501,1501,1501,1501,1501,1501,1501,1501,1501,1501,1501,1501,1501,1501,1501,211,201,201,201,201,201,201,201,201,201,201,201,201,201,201,201,201,201,201,201,201,-109,-179,-199,-199,-199,-199,-199,-199,-199,-199,-199,-199,-199,-199,-199,-199,-199,-199,-199,-199,-199,-199,-199,-199,-199,-199,-199,-149,-9,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],[311,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,301,471,491,501,501,501,501,501,501,501,501,501,501,501,501,501,501,501,501,501,511,661,691,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,701,341,341,361,411,461,481,481,471,431,381,331,321,321,351,401,441,481,491,471,441,391,351,321,321,341,391,431,471,481,481,451,401,351,321,321,331,371,421,461,481,481,461,411,371,371,1501,1501,1501,1501,1501,1501,1501,1501,1501,1501,1501,1501,1501,1501,1501,1501,1501,1501,1501,1501,1501,211,201,201,201,201,201,201,201,201,201,201,201,201,201,201,201,201,201,201,201,201,31,-189,-199,-199,-199,-199,-199,-199,-199,-199,-199,-199,-199,-199,-199,-199,-199,-199,-199,-199,-199,-199,-199,-199,-199,-199,-199,-149,-9,11,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,11]],"x":[[0,0,0,["Short pull","G: pull 1 should reach M, yours reached G; pull 2 should reach M, yours reached G; pull 3 should reach M, yours reached G; pull 4 should reach M, yours reached G."],["Wrong swara","Ġ: you played G instead."],0,["Off pitch","Ṇ: you are flat by about 50 cents."],0],[0,0,0,["Short pull","G: pull 1 should reach M, yours reached G; pull 2 should reach M, yours reached G; pull 3 should reach M, yours reached G; pull 4 should reach M, yours reached G."],0,0,0,0],[0,0,0,0,0,0,0,0]],"g":[[0.0,0.5],[0.5,0.91],[0.91,1.46],[1.46,2.35],[2.35,2.76],[2.76,3.2],[3.2,3.76],[3.76,4.67]]}];
+let D = PHRASES[0], NAMES = D.names, LAST = NAMES.length - 1;
+const STEP = 0.02;
+const X = (t) => (t / D.dur * 1000).toFixed(1);
+const Y = (c) => ((1650 - c) / 2000 * 1000).toFixed(1);
+const path = (arr, a, b) => {
+  let d = '';
+  for (let i = Math.ceil(a / STEP); i < arr.length && i * STEP <= b; i++) d += (d ? 'L' : 'M') + X(i * STEP) + ' ' + Y(arr[i]);
+  return d;
+};
+let TEACHER = path(D.t, 0, D.dur);
+const usePhrase = (n) => { D = PHRASES[n]; NAMES = D.names; LAST = NAMES.length - 1; TEACHER = path(D.t, 0, D.dur); };
+
+// Each finding is [short label, sentence], as the comparison engine wrote it.
+const issue = (k, i) => D.x[k][i] || null;
+
+// A plucked-string sound that follows a pitch curve. Slower speeds keep the same pitch.
+function pluckedSound(ctx, curve, from, to, speed) {
+  const rate = ctx.sampleRate, n = Math.floor((to - from) / speed * rate);
+  const buffer = ctx.createBuffer(1, n + Math.floor(rate * 0.05), rate), out = buffer.getChannelData(0);
+  let phase = 0, g = D.g.findIndex((x) => from < x[1]), since = Math.max(0, from - D.g[g][0]) / speed;
+  for (let i = 0; i < n; i++) {
+    const t = from + i / rate * speed;
+    if (t >= D.g[g][1] && g < LAST) { g++; since = 0; }
+    const p = Math.min(curve.length - 1.001, t / STEP), k = Math.floor(p);
+    const near = Math.abs(curve[k + 1] - curve[k]) < 300 ? curve[k] + (curve[k + 1] - curve[k]) * (p - k) : curve[k];
+    phase += 2 * Math.PI * 146.8 * Math.pow(2, near / 1200) / rate;
+    let v = 0;
+    for (let h = 1; h <= 7; h++) v += Math.sin(h * phase) * Math.exp(-since * (0.9 + 0.55 * h)) / Math.pow(h, 0.9);
+    v += (Math.random() - 0.5) * 1.5 * Math.exp(-since / 0.005);
+    out[i] = v * 0.16 * Math.min(1, since / 0.003, (n - i) / (rate * 0.02));
+    since += 1 / rate;
+  }
+  return buffer;
+}
+
+class Component extends DCLogic {
+  state = { n: 0, phase: 'you', t: PHRASES[0].g[1][1] + 0.2, playing: false, mode: 'after', speed: 1, a: 0, b: LAST, att: 0, loop: true, sound: true, matched: false, begun: true };
+  gap = 0;
+  componentWillUnmount() { cancelAnimationFrame(this.raf); this.hush(); }
+  hush() { (this.src || []).forEach((x) => { try { x.stop(); } catch (e) {} }); this.src = []; }
+  play(s) {
+    this.hush();
+    if (!s.sound) return;
+    try {
+      this.ctx = this.ctx || new AudioContext();
+      this.ctx.resume();
+      const to = D.g[s.b][1];
+      if (to - s.t < 0.03) return;
+      const curves = s.phase === 'teacher' ? [D.t] : s.mode === 'along' ? [D.t, D.s[s.att]] : [D.s[s.att]];
+      this.src = curves.map((c) => {
+        const x = this.ctx.createBufferSource();
+        x.buffer = pluckedSound(this.ctx, c, s.t, to, s.speed);
+        x.connect(this.ctx.destination);
+        x.start(this.ctx.currentTime + this.gap);
+        return x;
+      });
+    } catch (e) { this.src = []; }
+  }
+  run() {
+    cancelAnimationFrame(this.raf);
+    this.play(this.state);
+    let last = performance.now();
+    const tick = (now) => {
+      const s = this.state;
+      if (!s.playing) return;
+      const dt = (now - last) / 1000;
+      last = now;
+      if (this.gap > 0) { this.gap -= dt; this.raf = requestAnimationFrame(tick); return; }
+      const start = D.g[s.a][0], end = D.g[s.b][1], t = s.t + dt * s.speed;
+      if (t < end) { this.setState({ t }); this.raf = requestAnimationFrame(tick); return; }
+      let next;
+      if (s.phase === 'teacher') next = { phase: 'you', t: start };
+      else if (!this.wrong(s).length) next = { t: end, playing: false, matched: true };
+      else if (!s.loop) next = { t: end, playing: false };
+      else next = { att: s.att + 1, t: start, phase: s.mode === 'after' ? 'teacher' : 'you' };
+      this.gap = 0.6;
+      this.setState(next, () => { if (this.state.playing) this.run(); });
+    };
+    this.raf = requestAnimationFrame(tick);
+  }
+  wrong(s) { return D.x[s.att].map((x, i) => x && i >= s.a && i <= s.b ? i : -1).filter((i) => i >= 0); }
+  reset(more) {
+    this.hush(); cancelAnimationFrame(this.raf); this.gap = 0;
+    this.setState((s) => { const n = { ...s, ...more }; return { ...n, t: D.g[n.a][0], att: 0, matched: false, begun: false, phase: n.mode === 'after' ? 'teacher' : 'you', playing: !!(more && more.playing) }; },
+      () => { if (this.state.playing) this.run(); });
+  }
+  at(e) {
+    const r = e.currentTarget.getBoundingClientRect(), t = (e.clientX - r.left) / r.width * D.dur;
+    const i = D.g.findIndex((g) => t < g[1]);
+    return i < 0 ? LAST : i;
+  }
+  renderVals() {
+    const s = this.state, you = s.phase === 'you', end = D.g[s.b][1];
+    // While the teacher plays, the previous try stays on screen.
+    const k = you ? s.att : s.att - 1, inside = (i) => i >= s.a && i <= s.b;
+    const passed = (i) => k >= 0 && inside(i) && (!you || s.t >= D.g[i][1] - 0.03);
+    let good = '', bad = '', now = '';
+    D.g.forEach(([a, b], i) => {
+      if (k < 0 || !inside(i) || (you && s.t < a)) return;
+      const d = path(D.s[k], a, you ? Math.min(b, s.t) : b);
+      if (!passed(i)) now += d; else if (issue(k, i)) bad += d; else good += d;
+    });
+    const all = D.g.map((_, i) => i), done = all.filter(passed), miss = done.filter((i) => issue(k, i));
+    const ended = you && !s.playing && s.t >= end - 0.001;
+    const chip = (on) => ({ on, bg: on ? '#ffffff' : 'transparent', fg: on ? '#4a0d24' : '#ffffff' });
+    const wholeSel = s.a === 0 && s.b === LAST;
+    const tryNo = 'try ' + (s.att + 1);
+    const who = !you ? 'Teacher' : s.mode === 'along' ? 'Together, ' + tryNo : 'You, ' + tryNo;
+    const resume = () => this.setState({ playing: true, begun: true }, () => this.run());
+    return {
+      status: s.matched ? 'Matched, ' + tryNo : ended ? 'Done, ' + tryNo : s.playing ? who : s.begun ? who : 'Ready',
+      phrases: PHRASES.map((p, n) => ({ label: p.label, ...chip(s.n === n), pick: () => { usePhrase(n); this.reset({ n, a: 0, b: LAST }); } })),
+      modes: [['after', 'Repeat'], ['along', 'Play along']].map(([id, label]) => ({ label, ...chip(s.mode === id), pick: () => this.reset({ mode: id }) })),
+      speeds: [[0.5, '50%'], [0.75, '75%'], [1, '100%']].map(([v, label]) => ({ label, ...chip(s.speed === v), pick: () => this.setState({ speed: v }, () => { if (this.state.playing) this.run(); }) })),
+      loop: { ...chip(s.loop), pick: () => this.setState({ loop: !s.loop }) },
+      sound: { ...chip(s.sound), label: 'Sound', pick: () => this.setState({ sound: !s.sound }, () => { if (this.state.playing) this.run(); else this.hush(); }) },
+      lines: [['Ṇ', -200], ['S', 0], ['R', 200], ['G', 300], ['M', 500], ['P', 700], ['D', 900], ['N', 1000], ['Ṡ', 1200], ['Ġ', 1500]].map(([name, c]) => ({ name, top: (Y(c) / 10) + '%' })),
+      cols: D.g.map(([a, b], i) => {
+        const p = passed(i), x = p && issue(k, i), mark = p ? (x ? x[0] : 'Match') : '';
+        return { name: NAMES[i], mark, left: a / D.dur * 100 + '%', width: (b - a) / D.dur * 100 + '%',
+          bg: inside(i) && !wholeSel ? '#5a2136' : 'transparent', edge: p ? (x ? 'dashed #ffa53d' : 'solid #7ddcff') : 'solid #5b2738',
+          markColor: x ? '#ffc078' : '#a9e8ff', aria: 'Practise ' + NAMES[i] + (mark ? ', ' + mark : ''), pick: () => this.reset({ a: i, b: i }) };
+      }),
+      dragStart: (e) => { this.from = this.at(e); try { e.currentTarget.setPointerCapture(e.pointerId); } catch (x) {} this.reset({ a: this.from, b: this.from }); },
+      dragMove: (e) => { if (this.from == null) return; const i = this.at(e), a = Math.min(i, this.from), b = Math.max(i, this.from); if (a !== s.a || b !== s.b) this.reset({ a, b }); },
+      dragEnd: () => { this.from = null; },
+      teacherAll: TEACHER,
+      teacherNow: you && s.mode === 'after' ? '' : path(D.t, D.g[s.a][0], s.t),
+      good, bad, now,
+      headLeft: s.t / D.dur * 100 + '%',
+      playLabel: s.playing ? 'Pause' : ended ? 'Play again' : s.begun ? 'Continue' : 'Start',
+      toggle: () => { if (s.playing) { this.hush(); this.setState({ playing: false }); } else if (ended) this.reset({ playing: true, begun: true }); else resume(); },
+      whole: () => this.reset({ a: 0, b: LAST }),
+      score: k < 0 ? '–' : (done.length - miss.length) + ' of ' + done.length,
+      scoreNote: k < 0 ? '' : 'swaras match',
+      notes: miss.map((i) => ({ text: issue(k, i)[1] }))
+    };
+  }
+}
+</script>
+</body>
+</html>

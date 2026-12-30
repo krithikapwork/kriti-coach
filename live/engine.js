@@ -1,0 +1,350 @@
+// The comparison engine, in plain JavaScript so it can run in the page.
+// It mirrors analysis/*.py; tests/test_live_engine.py checks that the two agree.
+(function (root) {
+  const SR = 16000, HOP = 160, DT = HOP / SR;
+  const SWARAS = ['S', 'R1', 'R2', 'G2', 'G3', 'M1', 'M2', 'P', 'D1', 'D2', 'N2', 'N3'];
+  const CFG = {
+    fmin: 60, fmax: 1100, silenceDb: -45, marginDb: 10, pluckDb: 6, pluckLoudDb: 1.5, oddDb: -18,
+    plateau: 45, plateauMin: 12, newSwara: 80, minSeg: 8,
+    offPitch: 35, wrong: 75, gamakaMin: 50, turn: 35, reach: 60, shallow: 0.6, wide: 1.6, pullTol: 0.3,
+    missed: 0.35, short: 0.65, long: 1.5, minTiming: 0.08, minVoiced: 0.5, maxPitchCost: 1.5, stretch: 0.8, different: 0.6
+  };
+
+  const median = (a) => {
+    const b = Array.from(a).sort((x, y) => x - y), n = b.length;
+    return n ? (n % 2 ? b[n >> 1] : (b[n / 2 - 1] + b[n / 2]) / 2) : NaN;
+  };
+  const percentile = (a, p) => {
+    const b = Array.from(a).sort((x, y) => x - y), k = (b.length - 1) * p / 100, i = Math.floor(k);
+    return b[i] + (b[Math.min(i + 1, b.length - 1)] - b[i]) * (k - i);
+  };
+  const minOf = (a) => a.reduce((x, y) => Math.min(x, y), Infinity);
+  const maxOf = (a) => a.reduce((x, y) => Math.max(x, y), -Infinity);
+
+  // Power spectra, one Float32Array per frame, centred on each hop.
+  function spectra(y, size, frames) {
+    const half = size / 2, bits = Math.log2(size), rev = new Uint16Array(size), out = [];
+    const win = new Float32Array(size), cos = new Float32Array(half), sin = new Float32Array(half);
+    for (let i = 0; i < size; i++) {
+      win[i] = 0.5 - 0.5 * Math.cos(2 * Math.PI * i / size);
+      let r = 0;
+      for (let b = 0; b < bits; b++) r |= ((i >> b) & 1) << (bits - 1 - b);
+      rev[i] = r;
+    }
+    for (let i = 0; i < half; i++) { cos[i] = Math.cos(2 * Math.PI * i / size); sin[i] = -Math.sin(2 * Math.PI * i / size); }
+    const re = new Float32Array(size), im = new Float32Array(size);
+    for (let f = 0; f < frames; f++) {
+      const at = f * HOP - half;
+      for (let i = 0; i < size; i++) { re[rev[i]] = (y[at + i] || 0) * win[i]; }
+      im.fill(0);
+      for (let len = 2; len <= size; len *= 2) {
+        const h = len / 2, step = size / len;
+        for (let s = 0; s < size; s += len) for (let k = 0; k < h; k++) {
+          const c = cos[k * step], d = sin[k * step], a = s + k, b = a + h;
+          const xr = re[b] * c - im[b] * d, xi = re[b] * d + im[b] * c;
+          re[b] = re[a] - xr; im[b] = im[a] - xi; re[a] += xr; im[a] += xi;
+        }
+      }
+      const p = new Float32Array(half + 1);
+      for (let i = 0; i < half; i++) p[i] = re[i] * re[i] + im[i] * im[i];
+      out.push(p);
+    }
+    return out;
+  }
+
+  // YIN difference function around one moment. Returns possible pitches as {f, d}; a small d is a clear pitch.
+  const WIN = 512, MINLAG = Math.floor(SR / CFG.fmax), MAXLAG = Math.ceil(SR / CFG.fmin);
+  const diff = new Float32Array(MAXLAG + 2);
+  function candidates(y, centre) {
+    const a = Math.round(centre - (WIN + MAXLAG) / 2);
+    if (a < 0 || a + WIN + MAXLAG + 1 >= y.length) return [];
+    let sum = 0;
+    diff[0] = 1;
+    for (let lag = 1; lag <= MAXLAG + 1; lag++) {
+      let s = 0;
+      for (let i = a; i < a + WIN; i++) { const v = y[i] - y[i + lag]; s += v * v; }
+      sum += s;
+      diff[lag] = sum > 0 ? s * lag / sum : 1;
+    }
+    const out = [];
+    for (let lag = Math.max(2, MINLAG); lag <= MAXLAG; lag++) {
+      const l = diff[lag - 1], m = diff[lag], r = diff[lag + 1];
+      if (m < 0.6 && m <= l && m < r) {
+        const q = l - 2 * m + r, x = q > 0 ? 0.5 * (l - r) / q : 0;
+        out.push({ f: SR / (lag + x), d: Math.max(0, m) });
+      }
+    }
+    return out;
+  }
+
+  // Quick answer for drawing while someone plays.
+  function pitchNow(y, centre) {
+    const c = candidates(y, centre);
+    if (!c.length) return NaN;
+    const best = minOf(c.map((x) => x.d));
+    if (best > 0.25) return NaN;
+    return c.filter((x) => x.d <= best + 0.08).reduce((a, b) => (a.f > b.f ? a : b)).f;
+  }
+
+  function peaksOf(x, { height = -Infinity, prominence = 0, distance = 1 } = {}) {
+    let out = [];
+    for (let i = 1; i < x.length - 1; i++) {
+      if (!(x[i] > x[i - 1])) continue;
+      let j = i;
+      while (j + 1 < x.length && x[j + 1] === x[i]) j++;
+      if (j + 1 < x.length && x[j + 1] < x[i] && x[i] >= height) out.push((i + j) >> 1);
+      i = j;
+    }
+    if (distance > 1) {
+      const keep = new Set(out);
+      for (const p of [...out].sort((a, b) => x[b] - x[a])) if (keep.has(p)) for (const q of out) if (q !== p && Math.abs(q - p) < distance) keep.delete(q);
+      out = out.filter((p) => keep.has(p));
+    }
+    if (prominence > 0) out = out.filter((p) => {
+      let l = x[p], r = x[p];
+      for (let i = p; i >= 0 && x[i] <= x[p]; i--) l = Math.min(l, x[i]);
+      for (let i = p; i < x.length && x[i] <= x[p]; i++) r = Math.min(r, x[i]);
+      return x[p] - Math.max(l, r) >= prominence;
+    });
+    return out;
+  }
+
+  function track(y) {
+    const n = 1 + Math.floor(y.length / HOP), rms = new Float32Array(n);
+    let loud = 0;
+    for (let f = 0; f < n; f++) {
+      let s = 0;
+      for (let i = f * HOP - 128; i < f * HOP + 128; i++) { const v = y[i] || 0; s += v * v; }
+      rms[f] = Math.sqrt(s / 256); loud = Math.max(loud, rms[f]);
+    }
+    if (n < 25 || loud < 1e-4) throw new Error('Too quiet or too short.');
+    const db = Array.from(rms, (v) => 20 * Math.log10(Math.max(v, 1e-6) / loud));
+    const floor = Math.max(CFG.silenceDb, Math.min(percentile(db, 5) + CFG.marginDb, -30));
+
+    // Plucks: sudden high-frequency bursts that also make the sound louder.
+    const small = spectra(y, 512, n), lo = Math.ceil(1500 / (SR / 512) + 0.001), hi = Math.floor(6000 / (SR / 512) - 0.001);
+    const high = small.map((p) => { let s = 0; for (let k = lo; k <= hi; k++) s += p[k]; return 20 * Math.log10(Math.sqrt(s / (hi - lo + 1)) + 1e-6); });
+    const at = (a, i) => a[Math.max(0, Math.min(n - 1, i))];
+    const rise = high.map((v, i) => Math.max(v, at(high, i + 1)) - (at(high, i - 4) + at(high, i - 3) + at(high, i - 2)) / 3);
+    const plucks = peaksOf([-1e9, ...rise, -1e9], { height: CFG.pluckDb, distance: 8 }).map((p) => p - 1).filter((p) => {
+      const after = maxOf(db.slice(p, p + 7));
+      return after > floor && after - minOf(db.slice(Math.max(0, p - 6), Math.max(1, p - 1))) >= CFG.pluckLoudDb;
+    });
+
+    // The smoothest path through the possible pitches. A pluck may jump anywhere.
+    const free = new Uint8Array(n);
+    for (const p of plucks) for (let i = Math.max(0, p - 2); i <= Math.min(n - 1, p + 3); i++) free[i] = 1;
+    let prev = [{ f: 0, c: 0 }];
+    const back = [];
+    for (let i = 0; i < n; i++) {
+      const cs = db[i] > floor ? candidates(y, i * HOP) : [];
+      const states = [{ f: 0, e: 0.5 }, ...cs.map((x) => ({ f: x.f, e: x.d + 0.06 * Math.log2(CFG.fmax / x.f) }))];
+      const cur = states.map((s) => {
+        let best = Infinity, from = 0;
+        prev.forEach((p, k) => {
+          let t = 0;
+          if (!s.f !== !p.f) t = 0.12;
+          else if (s.f) t = Math.min(free[i] ? 0.15 : 1.2, 0.9 * Math.abs(Math.log2(s.f / p.f)));
+          if (p.c + t < best) { best = p.c + t; from = k; }
+        });
+        return { f: s.f, c: best + s.e, from };
+      });
+      back.push(cur); prev = cur;
+    }
+    const f0 = new Float64Array(n).fill(NaN);
+    let k = prev.reduce((b, s, i) => (s.c < prev[b].c ? i : b), 0);
+    for (let i = n - 1; i >= 0; i--) { if (back[i][k].f) f0[i] = back[i][k].f; k = back[i][k].from; }
+
+    // If a plucked note has almost no odd harmonics, it is really an octave higher.
+    const big = spectra(y, 1024, n), bin = SR / 1024;
+    plucks.forEach((a, j) => {
+      const b = j + 1 < plucks.length ? plucks[j + 1] : n, edge = Math.min(4, (b - a) >> 2), r = [], fs = [];
+      for (let i = a + edge; i < b - edge; i++) {
+        if (isNaN(f0[i])) continue;
+        const pw = (h) => { const c = Math.round(h * f0[i] / bin); return Math.max(big[i][Math.min(c - 1, 512)], big[i][Math.min(c, 512)], big[i][Math.min(c + 1, 512)]); };
+        fs.push(f0[i]);
+        r.push(10 * Math.log10((pw(1) + pw(3) + pw(5) + 1e-12) / (pw(2) + pw(4) + pw(6) + 1e-12)));
+      }
+      if (r.length >= 4 && median(fs) >= 90 && median(r) < CFG.oddDb) for (let i = a; i < b; i++) f0[i] *= 2;
+    });
+    return { f0, db, plucks, n };
+  }
+
+  // Pitch in cents from Sa, with gaps filled from the neighbouring pitch.
+  function filled(tr, sa) {
+    const c = new Float64Array(tr.n);
+    let last = tr.f0.find((f) => !isNaN(f));
+    if (!last) throw new Error('No clear pitch found.');
+    for (let i = 0; i < tr.n; i++) { if (!isNaN(tr.f0[i])) last = tr.f0[i]; c[i] = 1200 * Math.log2(last / sa); }
+    return c.map((_, i) => median([-2, -1, 0, 1, 2].map((d) => c[Math.max(0, Math.min(tr.n - 1, i + d))])));
+  }
+
+  function swaraName(cents) {
+    const n = Math.round(cents / 100), o = Math.floor(n / 12);
+    return '.'.repeat(Math.max(0, -o)) + SWARAS[n - 12 * o] + "'".repeat(Math.max(0, o));
+  }
+
+  function describe(c) {
+    const trim = Math.min(4, Math.floor(c.length / 6));
+    c = Array.from(c.slice(trim, c.length - trim));
+    const extent = percentile(c, 96) - percentile(c, 4), mid = median(c);
+    if (extent < CFG.gamakaMin) return { kind: 'steady', extent, centre: mid, pulls: [] };
+    const tops = peaksOf(c, { prominence: CFG.turn });
+    if (!tops.length) return { kind: 'slide', extent, centre: mid, pulls: [] };
+    if (c[c.length - 1] - minOf(c.slice(tops[tops.length - 1])) >= CFG.turn) tops.push(c.length - 1);
+    const edges = [0, ...tops, c.length], lows = [];
+    for (let i = 0; i + 1 < edges.length; i++) if (edges[i + 1] > edges[i]) lows.push(minOf(c.slice(edges[i], edges[i + 1])));
+    return { kind: 'pulled', extent, centre: median(lows), pulls: tops.map((t) => c[t]) };
+  }
+
+  function activeRange(tr) {
+    let a = -1, b = -1, count = 0;
+    for (let i = 0; i < tr.n; i++) if (!isNaN(tr.f0[i])) { if (a < 0) a = i; b = i; count++; }
+    if (count < 10) throw new Error('No clear pitch found.');
+    const near = tr.plucks.find((p) => Math.abs(p - a) <= 8);
+    return [near === undefined ? a : Math.min(a, near), b + 1];
+  }
+
+  function splitGlides(c, a, b) {
+    if (describe(c.slice(a, b)).kind !== 'slide') return [];
+    const flats = [];
+    let s = -1;
+    for (let i = a; i <= b; i++) {
+      let flat = false;
+      if (i < b) { const w = c.slice(Math.max(a, i - 3), Math.min(b, i + 4)); flat = maxOf(w) - minOf(w) < CFG.plateau; }
+      if (flat && s < 0) s = i;
+      if (!flat && s >= 0) { if (i - s >= CFG.plateauMin) flats.push([s, i, median(c.slice(s, i))]); s = -1; }
+    }
+    const cuts = [];
+    for (let i = 1; i < flats.length; i++) if (Math.abs(flats[i][2] - flats[i - 1][2]) >= CFG.newSwara) cuts.push((flats[i - 1][1] + flats[i][0]) >> 1);
+    return cuts;
+  }
+
+  function segment(tr, sa) {
+    const c = filled(tr, sa), [start, end] = activeRange(tr), bounds = [start];
+    for (const p of tr.plucks) if (p - bounds[bounds.length - 1] >= CFG.minSeg && end - p >= CFG.minSeg) bounds.push(p);
+    bounds.push(end);
+    const all = [...bounds];
+    for (let i = 0; i + 1 < bounds.length; i++) all.push(...splitGlides(c, bounds[i], bounds[i + 1]));
+    const b = [...new Set(all)].sort((x, y) => x - y);
+    return b.slice(0, -1).map((s, i) => { const m = describe(c.slice(s, b[i + 1])); return { start: s, end: b[i + 1], name: swaraName(m.centre), m }; });
+  }
+
+  // Dynamic time warping: which teacher frame goes with which student frame.
+  function align(tc, sc, tp, sp) {
+    const n = tc.length, m = sc.length, dir = new Uint8Array(n * m);
+    let prev = new Float32Array(m), cur = new Float32Array(m);
+    for (let i = 0; i < n; i++) {
+      for (let j = 0; j < m; j++) {
+        const cost = Math.min(Math.abs(tc[i] - sc[j]) / 100, CFG.maxPitchCost) + 0.8 * Math.abs(tp[i] - sp[j]);
+        let best = i && j ? prev[j - 1] : i || j ? Infinity : 0, d = 0;
+        if (j && cur[j - 1] + CFG.stretch < best) { best = cur[j - 1] + CFG.stretch; d = 1; }
+        if (i && prev[j] + CFG.stretch < best) { best = prev[j] + CFG.stretch; d = 2; }
+        cur[j] = best + cost; dir[i * m + j] = d;
+      }
+      [prev, cur] = [cur, prev];
+    }
+    const first = new Int32Array(n).fill(m), last = new Int32Array(n), warp = new Float64Array(m);
+    for (let i = n - 1, j = m - 1; ;) {
+      first[i] = Math.min(first[i], j); last[i] = Math.max(last[i], j); warp[j] = i;
+      if (!i && !j) break;
+      const d = dir[i * m + j];
+      if (d !== 2) j--;
+      if (d !== 1) i--;
+    }
+    return { first, last, warp };
+  }
+
+  const pluckShape = (tr, a, b) => {
+    const f = new Float32Array(b - a);
+    for (const p of tr.plucks) if (p >= a && p < b) for (let i = Math.max(a, p - 3); i < Math.min(b, p + 4); i++) f[i - a] = Math.max(f[i - a], 1 - Math.abs(i - p) / 4);
+    return f;
+  };
+  const times = (n) => n + (n === 1 ? ' pull' : ' pulls');
+
+  function comparePulls(t, s, k) {
+    const n = t.pulls.length, m = s.pulls.length;
+    if (!m) return [['gamaka_missing', times(n) + ' missing']];
+    if (Math.abs(m - n) >= Math.max(1, CFG.pullTol * n)) return [['gamaka_count', times(m) + ', teacher ' + n]];
+    let want = t.pulls.map((p) => p - t.centre), got = s.pulls.map((p) => p - s.centre);
+    if (m !== n) { want = [median(want)]; got = [median(got)]; }
+    const off = want.map((_, i) => i).filter((i) => Math.abs(got[i] - want[i]) >= CFG.reach * k || got[i] < CFG.shallow * want[i] / Math.sqrt(k) || got[i] > CFG.wide * want[i] * Math.sqrt(k));
+    if (!off.length) return [];
+    const parts = off.map((i) => {
+      const a = swaraName(t.centre + want[i]), b = swaraName(t.centre + got[i]);
+      return [i, a === b ? (got[i] < want[i] ? 'pull higher' : 'pull less') : 'reached ' + b + ', not ' + a];
+    });
+    const same = parts.every((p) => p[1] === parts[0][1]) && parts.length === want.length;
+    const text = same ? parts[0][1] : parts.map((p) => 'pull ' + (p[0] + 1) + ' ' + p[1]).join('; ');
+    return [[off.reduce((x, i) => x + got[i] - want[i], 0) < 0 ? 'gamaka_shallow' : 'gamaka_wide', text]];
+  }
+
+  function judge(t, s, k) {
+    const diffC = s.centre - t.centre;
+    let out = [];
+    if (t.pulls.length) out = comparePulls(t, s, k);
+    else if (s.pulls.length) out.push(['gamaka_added', 'no pull here']);
+    else if (t.kind === 'slide' && s.extent < 0.5 * t.extent) out.push(['gamaka_missing', 'slide missing']);
+    if (Math.abs(diffC) >= CFG.wrong && (!out.length || Math.abs(diffC) >= 150)) out.unshift(['wrong_swara', 'you played ' + swaraName(s.centre)]);
+    else if (!out.length && Math.abs(diffC) >= CFG.offPitch * k) out.push(['off_pitch', (diffC > 0 ? 'sharp by ' : 'flat by ') + Math.round(Math.abs(diffC)) + ' cents']);
+    return out;
+  }
+
+  // `k` loosens (above 1) or tightens (below 1) the tolerances.
+  function compare(teacher, teacherSa, student, studentSa, { segments = segment(teacher, teacherSa), k = 1 } = {}) {
+    const tcAll = filled(teacher, teacherSa), sc = filled(student, studentSa);
+    const ta = segments[0].start, tb = segments[segments.length - 1].end, [sa, sb] = activeRange(student);
+    const { first, last, warp } = align(tcAll.slice(ta, tb), sc.slice(sa, sb), pluckShape(teacher, ta, tb), pluckShape(student, sa, sb));
+    const snap = (f) => { let b = f, d = 9; for (const p of student.plucks) if (Math.abs(p - f) < d) { d = Math.abs(p - f); b = p; } return b; };
+    const spans = segments.map((g) => {
+      const b = sa + last[g.end - 1 - ta] + 1;
+      return [snap(sa + first[g.start - ta]), b >= sb - 1 ? b : snap(b)];
+    });
+    const ratios = spans.map(([a, b], i) => Math.max(0, b - a) / (segments[i].end - segments[i].start));
+    const played = ratios.filter((r) => r > 0.2), tempo = played.length ? median(played) : 1;
+    const results = segments.map((g, i) => {
+      const [a, b] = spans[i], r = { name: g.name, span: null, issues: [] }, rel = ratios[i] / tempo;
+      if (rel < CFG.missed || b - a < 4) { r.issues.push(['missed', 'missed']); return r; }
+      r.span = [a, b];
+      let voiced = 0;
+      for (let x = a; x < b; x++) if (!isNaN(student.f0[x])) voiced++;
+      if (voiced / (b - a) < CFG.minVoiced) { r.issues.push(['unclear', 'not clear enough to judge']); return r; }
+      r.issues.push(...judge(g.m, describe(sc.slice(a, b)), k));
+      const off = Math.abs((b - a) - (g.end - g.start) * tempo) * DT;
+      if (i < segments.length - 1 && off >= CFG.minTiming * k) {
+        if (rel < CFG.short / Math.sqrt(k)) r.issues.push(['too_short', 'too short']);
+        else if (rel > CFG.long * Math.sqrt(k)) r.issues.push(['too_long', 'too long']);
+      }
+      return r;
+    });
+    // A student swara squeezed onto a sliver of the teacher's phrase, at another pitch, is an extra.
+    for (const g of segment(student, studentSa)) {
+      const a = g.start - sa, b = g.end - sa, hit = [];
+      for (let i = 0; i < first.length; i++) if (first[i] < b && last[i] >= a) hit.push(i);
+      if (!hit.length || hit.length >= CFG.missed * (b - a)) continue;
+      const mid = median(sc.slice(g.start, g.end));
+      if (minOf(Array.from(tcAll.slice(ta + hit[0], ta + hit[hit.length - 1] + 1), (v) => Math.abs(v - mid))) < CFG.wrong) continue;
+      let i = segments.findIndex((s) => s.end > ta + hit[hit.length >> 1]);
+      if (i < 0) i = segments.length - 1;
+      results[i].issues = results[i].issues.filter((x) => x[0] !== 'too_long' && x[0] !== 'gamaka_added');
+      results[i].issues.push(['extra', 'extra ' + g.name]);
+    }
+    const bad = results.filter((r) => r.issues.some((x) => ['missed', 'wrong_swara', 'extra'].includes(x[0]))).length;
+    return { results, tempo, samePhrase: bad < CFG.different * results.length, warp, studentStart: sa, teacherStart: ta, cents: sc };
+  }
+
+  // A guess at Sa. People confirm it, because Sa and Pa are easily confused.
+  function suggestSa(tr) {
+    const h = new Float64Array(120), low = 110;
+    for (let i = 1; i + 1 < tr.n; i++) {
+      const a = 1200 * Math.log2(tr.f0[i - 1]), b = 1200 * Math.log2(tr.f0[i + 1]), c = 1200 * Math.log2(tr.f0[i]);
+      if (Math.abs(b - a) / 2 < 8) h[Math.floor((((c % 1200) + 1200) % 1200) / 10)]++;
+    }
+    const sm = h.map((_, i) => { let s = 0; for (let d = -6; d <= 6; d++) s += h[(i + d + 120) % 120] * Math.exp(-0.5 * (d / 2) ** 2); return s; });
+    const score = sm.map((v, i) => v + 0.6 * sm[(i + 70) % 120]);
+    const pc = score.indexOf(maxOf(score)) * 10 + 5, base = 1200 * Math.log2(low);
+    return low * 2 ** ((((pc - base) % 1200 + 1200) % 1200) / 1200);
+  }
+
+  root.Veena = { SR, HOP, DT, CFG, track, pitchNow, filled, segment, compare, suggestSa, swaraName, median, activeRange };
+})(typeof window === 'undefined' ? globalThis : window);
