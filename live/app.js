@@ -43,6 +43,21 @@
     const pad = new Array(RATE * 0.3).fill(0);
     return Float32Array.from([...pad, ...out, ...pad]);
   }
+  // The whole song. It starts from the beginning, carries on where it was paused, and follows a moved portion.
+  const song = new Audio(), ICON = (d) => '<svg width="24" height="24" viewBox="0 0 24 24" fill="#fff" aria-hidden="true"><path d="' + d + '"/></svg>';
+  const songButton = (on) => { $('song').innerHTML = ICON(on ? 'M6 4.5h4v15H6zM14 4.5h4v15h-4z' : 'M7 4.5v15l12-7.5z'); $('song').setAttribute('aria-label', on ? 'Pause the song' : 'Play the whole song'); };
+  const pauseSong = () => song.pause();
+  const loadSong = (blob) => { song.pause(); if (song.src) URL.revokeObjectURL(song.src); song.src = URL.createObjectURL(blob); $('now').hidden = true; };
+  song.onplay = async () => {
+    songButton(true);
+    while (!song.paused) {
+      const t = song.currentTime, page = Math.min(Math.floor(t / PAGE), Math.max(0, Math.ceil(S.y.length / RATE / PAGE) - 1));
+      if (page !== S.page) { S.page = page; }
+      drawOver(); await frame();
+    }
+  };
+  song.onpause = () => { songButton(false); drawOver(); };
+  song.onended = () => { song.currentTime = 0; };
   const audio = new Audio();
   const player = (el, y, rate) => { if (el.src) URL.revokeObjectURL(el.src); el.src = URL.createObjectURL(wav(y, rate)); };
   function useWindow(keepSa) {
@@ -72,7 +87,7 @@
       for (let c = 0; c < b.numberOfChannels; c++) { const d = b.getChannelData(c); for (let i = 0; i < y.length; i++) y[i] += d[i] / b.numberOfChannels; }
       S.y = y;
     } catch (e) { status('This file could not be opened. Try mp3, m4a or wav.'); return; }
-    S.name = name; $('name').textContent = name;
+    S.name = name; $('name').textContent = name; loadSong(blob);
     if (old) { S.from = old.from; S.len = old.len; S.sa = old.sa; S.mySa = old.mySa; S.mySaSet = true; }
     else { S.mySaSet = false; S.len = Math.min(12, S.y.length / RATE); const first = S.y.findIndex((v) => Math.abs(v) > 0.03); S.from = Math.max(0, first / RATE - 0.3); }
     peaks = null; useWindow(!!old);
@@ -100,7 +115,9 @@
     $('g0').hidden = !(S.from >= v0 && S.from < v0 + vw); $('g1').hidden = !(S.from + S.len > v0 && S.from + S.len <= v0 + vw + 0.01);
     $('g0').style.left = a + '%'; $('g1').style.left = b + '%';
     [['g0', S.from], ['g1', S.from + S.len]].forEach(([id, t]) => { const e = $(id); e.setAttribute('aria-valuemin', 0); e.setAttribute('aria-valuemax', dur.toFixed(1)); e.setAttribute('aria-valuenow', t.toFixed(1)); e.setAttribute('aria-valuetext', clock(t)); });
-    $('time').textContent = clock(S.from) + ' – ' + clock(S.from + S.len);
+    const t = song.currentTime, going = !song.paused, at = (t - v0) / vw;
+    $('now').hidden = !(t > 0 || going) || at < 0 || at > 1; $('now').style.left = at * 100 + '%';
+    $('time').textContent = going ? clock(t).slice(0, -2) + ' of ' + clock(dur).slice(0, -2) : clock(S.from) + ' – ' + clock(S.from + S.len);
     $('back').hidden = $('next').hidden = dur <= PAGE; $('back').disabled = v0 <= 0; $('next').disabled = v0 + vw >= dur - 0.01;
   }
   const span = () => S.segs.length ? [S.segs[0].start * DT, S.segs[S.segs.length - 1].end * DT] : [0, 1];
@@ -259,7 +276,7 @@
     }
   }
   const frame = () => new Promise((r) => { const t = setTimeout(r, 60); requestAnimationFrame(() => { clearTimeout(t); r(); }); });
-  function stop() { S.run++; S.phase = ''; audio.pause(); mine.pause(); closeMic(); S.live = S.head = null; $('go').textContent = 'Start'; }
+  function stop() { S.run++; S.phase = ''; audio.pause(); mine.pause(); pauseSong(); closeMic(); S.live = S.head = null; $('go').textContent = 'Start'; }
   const mine = new Audio();
   async function play(el, t0, t1, rate, run, each) {
     el.pause(); el.preservesPitch = true; el.playbackRate = rate; el.currentTime = t0;
@@ -269,7 +286,7 @@
   }
   async function cycle() {
     const run = ++S.run, alive = () => run === S.run;
-    audio.pause(); mine.pause();
+    audio.pause(); mine.pause(); pauseSong();
     $('go').textContent = 'Stop'; S.phase = 'wait'; status('Allow the microphone');
     try { await getMic(); } catch (e) { if (alive()) { stop(); status(e.message); } return; }
     let n = 0;
@@ -357,7 +374,7 @@
   $('hearMe').onclick = () => { const s = S.take.results.slice(S.a, S.b + 1).filter((r) => r?.span).map((r) => r.span); if (s.length) hear(mine, s[0][0] * DT, s[s.length - 1][1] * DT, 1); };
   $('all').onclick = () => { if (S.phase) stop(); S.a = 0; S.b = S.segs.length - 1; render(); };
   // From 50% to 100% in steps of 10. A change during practice applies from the next playing.
-  const setSpeed = (v) => { S.speed = Math.max(50, Math.min(100, v)) || 100; $('rate').textContent = S.speed + '%'; $('slower').disabled = S.speed === 50; $('faster').disabled = S.speed === 100; };
+  const setSpeed = (v) => { setTimeout(() => { song.playbackRate = speed(); }); S.speed = Math.max(50, Math.min(100, v)) || 100; $('rate').textContent = S.speed + '%'; $('slower').disabled = S.speed === 50; $('faster').disabled = S.speed === 100; };
   $('slower').onclick = () => { setSpeed(S.speed - 10); save(); }; $('faster').onclick = () => { setSpeed(S.speed + 10); save(); };
   setSpeed(saved().speed);
   $('more').onclick = () => { S.allNotes = true; render(); };
@@ -437,12 +454,19 @@
     grab = { held, t, a: S.from, b: S.from + S.len }; $('strip').setPointerCapture(e.pointerId);
   };
   $('strip').onpointermove = (e) => { if (!grab) return; const by = seconds(e) - grab.t; portion(grab.a + (grab.held === 'g1' ? 0 : by), grab.b + (grab.held === 'g0' ? 0 : by), grab.held); };
-  $('strip').onpointerup = $('strip').onpointercancel = () => { if (!grab) return; grab = null; useWindow(true); };
+  $('strip').onpointerup = $('strip').onpointercancel = () => { if (!grab) return; grab = null; song.currentTime = S.from; useWindow(true); };
   for (const id of ['g0', 'g1']) $(id).onkeydown = (e) => {
     const by = { ArrowLeft: -0.5, ArrowDown: -0.5, ArrowRight: 0.5, ArrowUp: 0.5 }[e.key]; if (!by) return;
     e.preventDefault(); stop(); portion(S.from + (id === 'g0' ? by : 0), S.from + S.len + (id === 'g1' ? by : 0), id); useWindow(true);
   };
   const turn = (by) => { S.page = Math.max(0, Math.min(Math.ceil(S.y.length / RATE / PAGE) - 1, S.page + by)); drawOver(); };
+  songButton(false);
+  $('song').onclick = async () => {
+    if (!song.paused) { song.pause(); return; }
+    if (S.phase) { stop(); render(); status('Ready'); } else stop();
+    song.preservesPitch = true; song.playbackRate = speed();
+    try { await song.play(); } catch (e) { if (e.name !== 'AbortError') status('Sound could not play.'); }
+  };
   $('back').onclick = () => turn(-1); $('next').onclick = () => turn(1);
   const ro = new ResizeObserver(() => render()); ro.observe($('scroll'));
 
@@ -454,7 +478,7 @@
       const r = await fetch('sample.mp3');
       if (r.ok) { const before = S.y; await open(await r.blob(), 'Sample', o || { from: 0, len: 10, sa: 156.5, mySa: saved().mySa || 156.5 }); if (S.y !== before) return; }
     } catch (e) {}
-    S.y = sample(); S.name = 'Sample'; $('name').textContent = 'Sample'; peaks = null; S.from = 0; S.len = S.y.length / RATE; S.sa = S.mySa = 146.8; useWindow(true);
+    S.y = sample(); loadSong(wav(S.y, RATE)); S.name = 'Sample'; $('name').textContent = 'Sample'; peaks = null; S.from = 0; S.len = S.y.length / RATE; S.sa = S.mySa = 146.8; useWindow(true);
   }
   // Open the last song used here.
   (async () => {
