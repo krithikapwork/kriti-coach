@@ -33,12 +33,15 @@ h1{margin:0;font-size:24px;line-height:1.1;font-weight:600}
 #status{font-size:22px;font-weight:600;margin-right:auto}
 #setSa{border:1px solid #c98a9c;border-radius:22px;padding:0 14px;white-space:nowrap}
 #all{background:#5a2136;border-radius:22px;padding:0 14px;white-space:nowrap}
-#scroll{overflow-x:auto;margin-top:6px}
+#view{position:relative;margin-top:6px}
+#flow{position:absolute;inset:0;width:100%;height:100%;background:#2b0715;cursor:pointer}
+#scroll{overflow-x:auto}
 #wide{position:relative}
 #chart{display:block;width:100%;height:clamp(210px,34dvh,340px);cursor:pointer}
 #names{position:relative;height:54px}
 #names button{position:absolute;top:0;height:52px;min-height:0;padding:4px 0;border-top:4px solid #5b2738;overflow:hidden;line-height:1.15;font-size:19px;font-weight:600;display:flex;flex-direction:column;align-items:center}
 #names .ok{border-top-color:#7ddcff}#names .bad{border-top:4px dashed #ffa53d}#names .sel{background:#5a2136}
+#names .now{color:#ffb866}
 #names small{font-size:13px;font-weight:400;color:#ffc078;white-space:nowrap}
 #result{flex:1;padding:16px 4px 20px}
 #hint{color:#f0cdd6;margin:0}
@@ -108,7 +111,7 @@ select{width:auto}
   </div>
   <div class="panel">
     <div class="top"><div id="status" role="status"></div><button id="setSa" hidden>Set as Sa</button><button id="all" hidden></button></div>
-    <div id="scroll"><div id="wide"><canvas id="chart" role="img" aria-label="Pitch of the teacher and of your playing"></canvas><div id="names"></div></div></div>
+    <div id="view"><div id="scroll"><div id="wide"><canvas id="chart" role="img" aria-label="Pitch of the teacher and of your playing"></canvas><div id="names"></div></div></div><canvas id="flow" role="img" aria-label="Swaras of the song as it plays" hidden></canvas></div>
   </div>
   <div id="result">
     <p id="hint">Tap a swara to practise only that part.</p>
@@ -139,7 +142,7 @@ select{width:auto}
   <div class="top"><h2 id="songs-title">My songs</h2><button class="pill" id="songs-close">Close</button></div>
   <ul id="song-list"></ul>
 </dialog>
-<script src="engine.js?v=1bc1dcc182"></script>
-<script src="app.js?v=1bc1dcc182"></script>
+<script src="engine.js?v=5aa4cf66a7"></script>
+<script src="app.js?v=5aa4cf66a7"></script>
 </body>
 </html>

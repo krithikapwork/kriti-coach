@@ -47,17 +47,79 @@
   const song = new Audio(), ICON = (d) => '<svg width="24" height="24" viewBox="0 0 24 24" fill="#fff" aria-hidden="true"><path d="' + d + '"/></svg>';
   const songButton = (on) => { $('song').innerHTML = ICON(on ? 'M6 4.5h4v15H6zM14 4.5h4v15h-4z' : 'M7 4.5v15l12-7.5z'); $('song').setAttribute('aria-label', on ? 'Pause the song' : 'Play the whole song'); };
   const pauseSong = () => song.pause();
-  const loadSong = (blob) => { song.pause(); if (song.src) URL.revokeObjectURL(song.src); song.src = URL.createObjectURL(blob); $('now').hidden = true; };
+  const loadSong = (blob) => { song.pause(); if (song.src) URL.revokeObjectURL(song.src); song.src = URL.createObjectURL(blob); $('now').hidden = true; pieces.clear(); };
   song.onplay = async () => {
     songButton(true);
     while (!song.paused) {
       const t = song.currentTime, page = Math.min(Math.floor(t / PAGE), Math.max(0, Math.ceil(S.y.length / RATE / PAGE) - 1));
       if (page !== S.page) { S.page = page; }
-      drawOver(); await frame();
+      drawOver(); drawFlow(); await frame();
     }
   };
   song.onpause = () => { songButton(false); drawOver(); };
-  song.onended = () => { song.currentTime = 0; };
+  song.onended = () => { song.currentTime = 0; showFlow(false); status('Ready'); };
+  // The song's swaras are worked out ten seconds at a time, off to the side, a little ahead of the music.
+  const PIECE = 10, EDGE = 1, pieces = new Map();
+  let worker = null, job = 0;
+  const helper = () => {
+    if (worker) return worker;
+    const code = 'importScripts(' + JSON.stringify(document.querySelector('script[src^="engine.js"]').src) + ');onmessage=(e)=>{const{id,y,sa}=e.data;let segs=[],cents=new Float32Array(0);try{const t=Veena.track(y),c=Veena.filled(t,sa);segs=Veena.segment(t,sa).map((s)=>({start:s.start,end:s.end,name:s.name,reach:[s.m.centre,...s.m.pulls]}));cents=Float32Array.from(c,(v,i)=>isNaN(t.f0[i])?NaN:v)}catch(x){}postMessage({id,segs,cents})}';
+    worker = new Worker(URL.createObjectURL(new Blob([code], { type: 'text/javascript' })));
+    worker.onmessage = (e) => { for (const [k, p] of pieces) if (p.id === e.data.id) {
+      const t0 = Math.max(0, k * PIECE - EDGE), a = k * PIECE, b = a + PIECE;
+      p.segs = e.data.segs.map((s) => ({ ...s, start: t0 + s.start * DT, end: t0 + s.end * DT })).filter((s) => s.start >= a && s.start < b || k === 0 && s.start < b);
+      p.line = []; e.data.cents.forEach((c, i) => { const t = t0 + i * DT; if (t >= a && t < b) p.line.push([t, c]); });
+    } };
+    return worker;
+  };
+  function prepare(t) {
+    if ([...pieces.values()].some((p) => !p.line)) return;      // one at a time
+    const n = Math.ceil(S.y.length / RATE / PIECE), k0 = Math.floor(t / PIECE);
+    for (const k of [k0, k0 + 1, k0 - 1, k0 + 2]) if (k >= 0 && k < n && !pieces.has(k)) {
+      const id = ++job, y = half(S.y.slice(Math.max(0, k * PIECE - EDGE) * RATE, ((k + 1) * PIECE + EDGE) * RATE));
+      pieces.set(k, { id }); helper().postMessage({ id, y, sa: S.sa }, [y.buffer]); return;
+    }
+  }
+  const flow = { lo: null, hi: null, sec: 6, at: 0.4 };
+  const showFlow = (on) => { $('flow').hidden = !on; if (on) flow.lo = null; };
+  function drawFlow() {
+    if ($('flow').hidden) return;
+    const t = song.currentTime; prepare(t);
+    const [g, w, full] = fit($('flow')), h = full - 54, a = t - flow.sec * flow.at, X = (s) => (s - a) / flow.sec * w;
+    const near = [...pieces.values()].filter((p) => p.line && p.line.length && p.line[0][0] < a + flow.sec + 4 && p.line[p.line.length - 1][0] > a - 4);
+    const segs = near.flatMap((p) => p.segs).filter((s) => s.end > a - 4 && s.start < a + flow.sec + 4).sort((p, q) => p.start - q.start), long = segs.filter((s) => s.end - s.start > 0.25), reach = (long.length ? long : segs).flatMap((s) => s.reach);   // brief slips do not set the height
+    if (reach.length) {      // ease the height, so the graph does not jump
+      const lo = Math.min(...reach) - 200, hi = Math.max(...reach) + 200;
+      if (flow.lo === null) { flow.lo = lo; flow.hi = hi; } else { flow.lo += (lo - flow.lo) * 0.06; flow.hi += (hi - flow.hi) * 0.06; }
+    }
+    const Y = (c) => (flow.hi - c) / (flow.hi - flow.lo) * h;
+    const guides = flow.lo === null ? [] : [...new Set(reach.map((c) => Math.round(c / 100) * 100))].sort((p, q) => q - p).map((c) => [c, Y(c)]);
+    g.strokeStyle = '#5b2738'; g.lineWidth = 1; g.beginPath();
+    for (const [, y] of guides) { g.moveTo(0, y); g.lineTo(w, y); }
+    for (const s of segs) { g.moveTo(X(s.start), 0); g.lineTo(X(s.start), h); }
+    g.stroke();
+    g.strokeStyle = '#a87e8c'; g.lineWidth = 11; g.lineJoin = g.lineCap = 'round'; g.beginPath(); let last = null;
+    for (const p of near.sort((x, y) => x.line[0][0] - y.line[0][0])) for (const [s, c] of p.line) {
+      if (s < a - 0.2 || s > a + flow.sec + 0.2) continue;
+      if (isNaN(c) || c < flow.lo || c > flow.hi) { last = null; continue; }
+      last === null ? g.moveTo(X(s), Y(c)) : g.lineTo(X(s), Y(c)); last = s;
+    }
+    g.stroke();
+    g.fillStyle = '#fff'; g.fillRect(w * flow.at - 1, 0, 2, h);
+    g.textAlign = 'left'; g.textBaseline = 'middle'; g.font = '600 15px "Anek Latin",system-ui'; let lastY = -99;
+    for (const [c, y] of guides) if (y - lastY >= 15) { const n = pretty(V.swaraName(c)); g.fillStyle = '#2b0715cc'; g.fillRect(0, y - 9, g.measureText(n).width + 8, 18); g.fillStyle = '#f0cdd6'; g.fillText(n, 4, y); lastY = y; }
+    g.textAlign = 'center'; let end = -99;
+    const now = segs.findLast((s) => s.start <= t && s.end > t);
+    for (const s of segs) {
+      const x0 = X(s.start), x1 = X(s.end), on = s === now, n = pretty(s.name);
+      g.fillStyle = on ? '#ffa53d' : '#5b2738'; g.fillRect(x0 + 1, h, x1 - x0 - 2, 4);
+      g.font = on ? '700 26px "Anek Latin",system-ui' : '600 19px "Anek Latin",system-ui';
+      const half = g.measureText(n).width / 2, x = (x0 + x1) / 2;
+      if (!on && (x - half < end + 4 || (now && s.start < now.start && x + half > (X(now.start) + X(now.end)) / 2 - 24))) continue;
+      g.fillStyle = on ? '#ffb866' : '#fff'; g.fillText(n, x, h + 26); end = x + half;
+    }
+    flow.segs = segs; flow.a = a;
+  }
   const audio = new Audio();
   const player = (el, y, rate) => { if (el.src) URL.revokeObjectURL(el.src); el.src = URL.createObjectURL(wav(y, rate)); };
   function useWindow(keepSa) {
@@ -249,6 +311,14 @@
   }
 
   // ---- Practice ----
+  // Keep the graph moving with the music, and light up the swara being played.
+  function follow(t) {
+    S.head = t;
+    if (t !== null) { const s = $('scroll'); s.scrollLeft = (t - span()[0]) / (span()[1] - span()[0]) * $('wide').clientWidth - s.clientWidth * 0.4; }
+    const i = t === null ? -1 : S.segs.findIndex((s) => t >= s.start * DT && t < s.end * DT);
+    [...$('names').children].forEach((b, k) => b.classList.toggle('now', k === i));
+    drawChart();
+  }
   const speed = () => S.speed / 100, along = () => $('along').getAttribute('aria-pressed') === 'true', looping = () => $('loop').getAttribute('aria-pressed') === 'true';
   // Rough live guide. Find how early or late the last moments are overall, then judge this pitch at that timing.
   const recent = [];
@@ -276,7 +346,7 @@
     }
   }
   const frame = () => new Promise((r) => { const t = setTimeout(r, 60); requestAnimationFrame(() => { clearTimeout(t); r(); }); });
-  function stop() { S.run++; S.phase = ''; audio.pause(); mine.pause(); pauseSong(); closeMic(); S.live = S.head = null; $('go').textContent = 'Start'; }
+  function stop() { showFlow(false); S.run++; S.phase = ''; audio.pause(); mine.pause(); pauseSong(); closeMic(); S.live = S.head = null; $('go').textContent = 'Start'; }
   const mine = new Audio();
   async function play(el, t0, t1, rate, run, each) {
     el.pause(); el.preservesPitch = true; el.playbackRate = rate; el.currentTime = t0;
@@ -303,7 +373,7 @@
             done++;
           }
         };
-        const show = (t) => { S.head = t; const s = $('scroll'), x = (t - span()[0]) / (span()[1] - span()[0]) * $('wide').clientWidth; if (x > s.scrollLeft + s.clientWidth - 60 || x < s.scrollLeft) s.scrollLeft = x - 60; drawChart(); };
+        const show = follow;
         if (together) {
           S.phase = 'you'; render(); mic.guide.src = audio.src; await countIn(run); if (!alive()) return;
           status('Together, try ' + n); S.live = []; recent.length = 0; listen();
@@ -365,7 +435,7 @@
       return false;
     }
   }
-  const hear = async (el, t0, t1, rate) => { stop(); const run = S.run; render(); try { await play(el, t0, t1, rate, run, (t) => { if (el === audio) { S.head = t; drawChart(); } }); } catch (e) { status('Sound could not play.'); } if (run === S.run) { S.head = null; drawChart(); } };
+  const hear = async (el, t0, t1, rate) => { stop(); const run = S.run; render(); try { await play(el, t0, t1, rate, run, (t) => { if (el === audio) follow(t); }); } catch (e) { status('Sound could not play.'); } if (run === S.run) { S.head = null; follow(null); } };
 
   // ---- Controls ----
   $('go').onclick = () => { if (S.phase === 'you' && !along()) S.finish = true; else if (S.phase) { stop(); render(); status('Ready'); } else cycle(); };
@@ -418,7 +488,7 @@
   list.onclick = (e) => { if (e.target === list) list.close(); };
   const moved = () => { stop(); S.from = +$('from').value || 0; S.len = +$('len').value || 12; useWindow(true); };
   $('from').onchange = moved; $('len').onchange = moved;
-  const setSa = (hz) => { if (!(hz >= 50 && hz <= 600) || !S.teacher) return; stop(); S.sa = hz; if (!S.mySaSet) S.mySa = hz; S.take = null; label(); save(); render(); status('Ready'); };
+  const setSa = (hz) => { if (!(hz >= 50 && hz <= 600) || !S.teacher) return; stop(); S.sa = hz; pieces.clear(); if (!S.mySaSet) S.mySa = hz; S.take = null; label(); save(); render(); status('Ready'); };
   $('sa').onchange = () => setSa(+$('sa').value);
   $('setSa').onclick = () => { const c = S.segs[S.a].m.centre; let hz = S.sa * 2 ** (c / 1200); while (hz > 260) hz /= 2; while (hz < 90) hz *= 2; setSa(hz); };
   $('mySa').onchange = () => { const v = +$('mySa').value; if (v >= 50 && v <= 600) { S.mySa = v; S.mySaSet = true; save(); } };
@@ -465,7 +535,15 @@
     if (!song.paused) { song.pause(); return; }
     if (S.phase) { stop(); render(); status('Ready'); } else stop();
     song.preservesPitch = true; song.playbackRate = speed();
+    showFlow(true); status(S.name === 'Sample' ? 'Sample' : 'Whole song');
     try { await song.play(); } catch (e) { if (e.name !== 'AbortError') status('Sound could not play.'); }
+  };
+  // Tap a moving swara to practise from there.
+  $('flow').onclick = (e) => {
+    const r = $('flow').getBoundingClientRect(), t = flow.a + (e.clientX - r.left) / r.width * flow.sec, s = (flow.segs || []).findLast((x) => x.start <= t);
+    if (!s) return;
+    song.pause();
+    const len = Math.min(S.len, 10), from = Math.max(0, Math.min(S.y.length / RATE - len, s.start - 0.1)); stop(); S.from = from; S.len = len; song.currentTime = from; useWindow(true);
   };
   $('back').onclick = () => turn(-1); $('next').onclick = () => turn(1);
   const ro = new ResizeObserver(() => render()); ro.observe($('scroll'));

@@ -364,9 +364,11 @@
       m.fill(0, 0, a - from);      // what was played just before can still be arriving
       lags.push(filterShare(m, played.subarray(from, a + size), { taps: 0 }).lag);
     });
-    const same = maxOf(lags.map((a) => lags.filter((b) => Math.abs(a - b) <= 0.002 * SR).length));
-    share.agree = same / lags.length;
-    share.heard = (same >= 3 && same >= 0.7 * lags.length) || share(0, len) > 0.65;
+    // Devices sometimes drop a sliver of sound, which shifts the delay once. So allow two nearby delays.
+    const near = (list, at) => list.filter((x) => Math.abs(x - at) <= 0.0035 * SR), biggest = (list) => list.map((x) => near(list, x)).sort((x, y) => y.length - x.length)[0] || [];
+    const one = biggest(lags), two = biggest(lags.filter((x) => !one.includes(x) && Math.abs(x - one[0]) < 0.025 * SR));
+    share.agree = one.length / lags.length;
+    share.heard = (one.length >= 3 && (one.length >= 0.7 * lags.length || (two.length >= 2 && one.length + two.length >= 0.9 * lags.length))) || share(0, len) > 0.65;
     return share;
   }
   function filterShare(mic, played, { taps = 2048, from = -0.05, to = 0.8 } = {}) {
