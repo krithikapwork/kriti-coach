@@ -12,7 +12,7 @@ async function run(name, { mic, along = false, loop = false, size, wantStatus, w
   await p.setInputFiles('#file', `${dir}/teacher.wav`);
   await p.waitForFunction(() => document.getElementById('name').textContent === 'teacher.wav' && document.getElementById('status').textContent === 'Ready');
   await p.fill('#sa', '146.8'); await p.press('#sa', 'Tab'); await p.fill('#mySa', '146.8'); await p.press('#mySa', 'Tab');
-  if (!loop) await p.click('#loop'); if (shots && size) await p.screenshot({ path: `${shots}/live_${name}_settings.png` }); await p.click('#close');
+  if (shots && size) await p.screenshot({ path: `${shots}/live_${name}_settings.png` }); await p.click('#close'); if (!loop) await p.click('#loop');
   if (along) await p.click('#along');
   await p.click('#go');
   let live = 0;
@@ -27,9 +27,11 @@ async function run(name, { mic, along = false, loop = false, size, wantStatus, w
   await p.reload();
   await p.waitForFunction(() => document.getElementById('name').textContent === 'teacher.wav' && document.getElementById('status').textContent === 'Ready', null, { timeout: 15000 });
   const kept = await p.inputValue('#sa');
+  await p.click('#slower'); await p.click('#slower'); await p.reload(); await p.waitForFunction(() => document.getElementById('status').textContent === 'Ready');
+  const rate = await p.textContent('#rate');
   await b.close();
-  const ok = wantStatus.test(status) && JSON.stringify(notes) === JSON.stringify(wantNotes) && !errors.length && wide && extra !== false && kept === '146.8' && (wantOrange === undefined || (wantOrange ? orange > 0.05 : orange < 0.05));
-  console.log(ok ? 'ok  ' : 'FAIL', name, JSON.stringify({ status, notes, names, errors, wide, kept, orange: +orange.toFixed(2), extra }));
+  const ok = wantStatus.test(status) && JSON.stringify(notes) === JSON.stringify(wantNotes) && !errors.length && wide && extra !== false && kept === '146.8' && rate === '80%' && (wantOrange === undefined || (wantOrange ? orange > 0.05 : orange < 0.05));
+  console.log(ok ? 'ok  ' : 'FAIL', name, JSON.stringify({ status, notes, names, errors, wide, kept, rate, orange: +orange.toFixed(2), extra }));
   return ok;
 }
 (async () => {

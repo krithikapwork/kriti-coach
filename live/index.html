@@ -45,8 +45,10 @@ h1{margin:0;font-size:24px;line-height:1.1;font-weight:600}
 #notes span span{display:block}
 #more{color:#ffa53d;padding:0 4px}
 footer{position:sticky;bottom:0;background:#4a0d24;border-top:1px solid #6d2a44;margin:0 -16px;padding:12px 16px calc(12px + env(safe-area-inset-bottom))}
-.mode{display:flex;background:#2b0715;border-radius:22px;padding:3px;max-width:380px;margin:0 auto 12px}
-.mode button{flex:1;min-height:40px;border-radius:20px;color:#f0cdd6}
+.mode{display:flex;background:#2b0715;border-radius:22px;padding:3px;flex:1}
+.tools{display:flex;gap:8px;max-width:460px;margin:0 auto 12px}
+.mode button{flex:1;min-height:44px;border-radius:22px;color:#f0cdd6;font-size:16px;white-space:nowrap}
+.step{flex:none;align-items:center}.step button{flex:none;width:40px;font-size:24px;color:#fff}.step output{width:46px;text-align:center;font-size:16px;font-variant-numeric:tabular-nums}
 .mode [aria-pressed=true]{background:#64203a;color:#fff}
 .play{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;max-width:380px;margin:auto}
 .play .side{display:grid;justify-items:center;gap:2px;font-size:16px;min-height:60px}
@@ -62,7 +64,19 @@ dialog h2{margin:0 auto 0 0;font-size:22px;font-weight:600}
 .file input{position:absolute;opacity:0;width:1px;height:1px}
 input[type=number],select{width:88px;min-height:44px;border-radius:10px;border:1px solid #83405a;background:#4a0d24;padding:0 10px}
 select{width:auto}
-#over{display:block;width:100%;height:60px;border-radius:10px;background:#4a0d24;cursor:crosshair;touch-action:pan-y}
+.track{margin-top:12px}
+#strip{position:relative;margin:0 14px;touch-action:pan-y;cursor:pointer}
+#over{display:block;width:100%;height:52px;border-radius:8px;background:#2b0715}
+#sel{position:absolute;top:0;bottom:0;border:solid #ffa53d;border-width:3px 0;cursor:grab;touch-action:none}
+.grip{position:absolute;top:0;width:30px;height:52px;min-height:0;touch-action:none;cursor:ew-resize}
+.grip::before{content:"";position:absolute;top:0;bottom:0;width:14px;background:#ffa53d}
+.grip::after{content:"";position:absolute;top:18px;height:16px;width:2px;background:#2b0715}
+#g0{transform:translateX(-100%)}#g0::before{right:0;border-radius:7px 0 0 7px}#g0::after{right:6px}
+#g1::before{left:0;border-radius:0 7px 7px 0}#g1::after{left:6px}
+.track .top{margin-top:4px}
+.page{width:44px;font-size:28px;line-height:1}
+#time{font-variant-numeric:tabular-nums;color:#f0cdd6}
+#loop{margin-left:auto;gap:7px}
 </style>
 </head>
 <body>
@@ -72,6 +86,12 @@ select{width:auto}
     <span class="icon file"><label for="file"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15.5V4M7.5 8.5 12 4l4.5 4.5M4 15v3.5A1.5 1.5 0 0 0 5.5 20h13a1.5 1.5 0 0 0 1.5-1.5V15"/></svg></label><input id="file" type="file" aria-label="Upload teacher clip" accept="audio/*,.m4a,.mp3,.wav,.opus,.ogg"></span>
     <button class="icon" id="gear" aria-label="Settings"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.6"/><circle cx="8" cy="17" r="2.6"/></svg></button>
   </header>
+  <div class="track">
+    <div id="strip"><canvas id="over" aria-hidden="true"></canvas><div id="sel"></div>
+      <button class="grip" id="g0" role="slider" aria-label="Start of the portion"></button><button class="grip" id="g1" role="slider" aria-label="End of the portion"></button></div>
+    <div class="top"><button class="page" id="back" aria-label="Earlier in the track">‹</button><span id="time"></span><button class="page" id="next" aria-label="Later in the track">›</button>
+      <button class="pill" id="loop" aria-pressed="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 2.5l3.5 3.5L17 9.500M3.5 11V9.500A3.5 3.5 0 0 1 7 6h13M7 21.5 3.5 18 7 14.500M20.5 13v1.500A3.5 3.5 0 0 1 17 18H4"/></svg>Loop</button></div>
+  </div>
   <div class="panel">
     <div class="top"><div id="status" role="status"></div><button id="all" hidden></button></div>
     <div id="scroll"><div id="wide"><canvas id="chart" role="img" aria-label="Pitch of the teacher and of your playing"></canvas><div id="names"></div></div></div>
@@ -83,7 +103,10 @@ select{width:auto}
     <button id="more" hidden></button>
   </div>
   <footer>
-    <div class="mode"><button id="turns" aria-pressed="true">Take turns</button><button id="along" aria-pressed="false">Play along</button></div>
+    <div class="tools">
+      <div class="mode"><button id="turns" aria-pressed="true">Take turns</button><button id="along" aria-pressed="false">Play along</button></div>
+      <div class="mode step" role="group" aria-label="Speed"><button id="slower" aria-label="Slower">−</button><output id="rate">100%</output><button id="faster" aria-label="Faster" disabled>+</button></div>
+    </div>
     <div class="play">
       <button class="side" id="hearT"><svg width="26" height="26" viewBox="0 0 24 24" fill="#e3a9b8" aria-hidden="true"><path d="M7 4.5v15l12-7.5z"/></svg>Teacher</button>
       <button id="go">Start</button>
@@ -93,15 +116,10 @@ select{width:auto}
 </main>
 <dialog id="sheet" aria-labelledby="sheet-title">
   <div class="top"><h2 id="sheet-title">Settings</h2><button class="pill" id="close">Close</button></div>
-  <div id="clip" hidden>
-    <canvas id="over" aria-hidden="true"></canvas>
-    <div class="set" style="border:0"><label for="from">From</label><input id="from" type="number" min="0" step="0.5"><label for="len">Seconds</label><input id="len" type="number" min="1" max="30" step="0.5"></div>
-  </div>
+  <div class="set"><label for="from">Portion: from</label><input id="from" type="number" min="0" step="0.5"><label for="len">seconds</label><input id="len" type="number" min="1" max="30" step="0.5"></div>
   <div class="set"><label for="sa">Teacher Sa (Hz)</label><button class="pill" id="setSa" hidden></button><input id="sa" type="number" min="50" max="600" step="0.1"></div>
   <div class="set"><label for="mySa">My Sa (Hz)</label><button class="pill" id="findSa">Listen</button><input id="mySa" type="number" min="50" max="600" step="0.1"></div>
-  <div class="set"><label for="speed">Speed</label><select id="speed"><option value="0.5">50%</option><option value="0.75">75%</option><option value="1" selected>100%</option></select></div>
   <div class="set"><label for="strict">Match</label><select id="strict"><option value="1.6">Easy</option><option value="1" selected>Normal</option><option value="0.75">Strict</option></select></div>
-  <div class="set"><span>Repeat until it matches</span><button class="pill" id="loop" aria-pressed="true">On</button></div>
 </dialog>
 <script src="engine.js"></script>
 <script src="app.js"></script>

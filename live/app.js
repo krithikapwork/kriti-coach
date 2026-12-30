@@ -1,6 +1,6 @@
 {
   const V = window.Veena, $ = (id) => document.getElementById(id), RATE = 32000, DT = V.DT;
-  const S = { y: null, name: '', from: 0, len: 12, teacher: null, sa: 146.8, mySa: null, segs: [], a: 0, b: 0, take: null, live: null, head: null, run: 0, phase: '' };
+  const S = { y: null, name: '', from: 0, len: 12, teacher: null, sa: 146.8, mySa: null, segs: [], a: 0, b: 0, take: null, live: null, head: null, run: 0, phase: '', speed: 100, page: 0 };
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   const status = (t) => { $('status').textContent = t; };
   const DOTS = { S: 'Ṡ', R: 'Ṙ', G: 'Ġ', M: 'Ṁ', P: 'Ṗ', D: 'Ḋ', N: 'Ṅ' }, UNDER = { S: 'Ṣ', R: 'Ṛ', G: 'G̣', M: 'Ṃ', P: 'P̣', D: 'Ḍ', N: 'Ṇ' };
@@ -15,7 +15,7 @@
       r.onsuccess = () => { const q = fn(r.result.transaction('clip', mode).objectStore('clip')); q.onsuccess = () => ok(q.result); q.onerror = () => ok(null); };
     } catch (e) { ok(null); }
   });
-  const save = () => { try { localStorage.setItem('veena', JSON.stringify({ from: S.from, len: S.len, sa: S.sa, mySa: S.mySa, name: S.name })); } catch (e) {} };
+  const save = () => { try { localStorage.setItem('veena', JSON.stringify({ from: S.from, len: S.len, sa: S.sa, mySa: S.mySa, name: S.name, speed: S.speed })); } catch (e) {} };
   const saved = () => { try { return JSON.parse(localStorage.getItem('veena')) || {}; } catch (e) { return {}; } };
 
   // ---- Teacher clip ----
@@ -56,6 +56,7 @@
       status('Ready');
     } catch (e) { S.teacher = null; S.segs = []; status(e.message); }
     player(audio, y, RATE);
+    S.page = Math.floor(S.from / PAGE);
     save(); render();
   }
   function label() {
@@ -70,7 +71,7 @@
       for (let c = 0; c < b.numberOfChannels; c++) { const d = b.getChannelData(c); for (let i = 0; i < y.length; i++) y[i] += d[i] / b.numberOfChannels; }
       S.y = y;
     } catch (e) { status('This file could not be opened. Try mp3, m4a or wav.'); return; }
-    S.name = name; $('name').textContent = name; $('clip').hidden = false;
+    S.name = name; $('name').textContent = name;
     if (old) { S.from = old.from; S.len = old.len; S.sa = old.sa; S.mySa = old.mySa; S.mySaSet = true; }
     else { S.mySaSet = false; S.len = Math.min(12, S.y.length / RATE); const first = S.y.findIndex((v) => Math.abs(v) > 0.03); S.from = Math.max(0, first / RATE - 0.3); }
     peaks = null; useWindow(!!old);
@@ -84,14 +85,22 @@
     const g = cv.getContext('2d'); g.scale(r, r);
     return [g, w, h];
   };
+  // The track strip shows up to a minute at a time, so the handles stay easy to place on long recordings.
+  const PAGE = 60, view = () => { const d = S.y.length / RATE, w = Math.min(PAGE, d); return [Math.min(S.page * PAGE, d - w), w, d]; };
+  const clock = (t) => { t = Math.round(t * 10) / 10; return Math.floor(t / 60) + ':' + (t % 60).toFixed(1).padStart(4, '0'); };
   function drawOver() {
-    if ($('clip').hidden) return;
-    const [g, w, h] = fit($('over')); if (!w) return;
-    const dur = S.y.length / RATE;
-    if (!peaks || peaks.length !== w) { const st = S.y.length / w; peaks = Array.from({ length: w }, (_, x) => { let m = 0; for (let i = Math.floor(x * st); i < (x + 1) * st; i += 16) m = Math.max(m, Math.abs(S.y[i] || 0)); return m; }); }
-    const top = Math.max(...peaks) || 1;
-    g.fillStyle = '#83405a'; g.fillRect(S.from / dur * w, 0, Math.max(3, S.len / dur * w), h);
-    g.fillStyle = '#f0cdd6'; peaks.forEach((p, x) => { const k = Math.max(1, p / top * (h - 8)); g.fillRect(x, (h - k) / 2, 1, k); });
+    const [g, w, h] = fit($('over'));
+    if (!S.y || !w) return;
+    const [v0, vw, dur] = view(), key = w + ' ' + v0, X = (t) => Math.max(0, Math.min(1, (t - v0) / vw)) * 100;
+    if (!peaks || peaks.key !== key) { const st = vw * RATE / w, o = v0 * RATE; peaks = Array.from({ length: w }, (_, x) => { let m = 0; for (let i = Math.floor(o + x * st); i < o + (x + 1) * st; i += 8) m = Math.max(m, Math.abs(S.y[i] || 0)); return m; }); peaks.key = key; }
+    const top = Math.max(...peaks) || 1, a = X(S.from), b = X(S.from + S.len), seen = S.from < v0 + vw && S.from + S.len > v0;
+    peaks.forEach((p, x) => { const k = Math.max(1, p / top * (h - 12)), on = seen && x >= a * w / 100 && x <= b * w / 100; g.fillStyle = on ? '#f0cdd6' : '#83405a'; g.fillRect(x, (h - k) / 2, 1, k); });
+    $('sel').hidden = !seen; $('sel').style.left = a + '%'; $('sel').style.width = b - a + '%';
+    $('g0').hidden = !(S.from >= v0 && S.from < v0 + vw); $('g1').hidden = !(S.from + S.len > v0 && S.from + S.len <= v0 + vw + 0.01);
+    $('g0').style.left = a + '%'; $('g1').style.left = b + '%';
+    [['g0', S.from], ['g1', S.from + S.len]].forEach(([id, t]) => { const e = $(id); e.setAttribute('aria-valuemin', 0); e.setAttribute('aria-valuemax', dur.toFixed(1)); e.setAttribute('aria-valuenow', t.toFixed(1)); e.setAttribute('aria-valuetext', clock(t)); });
+    $('time').textContent = clock(S.from) + ' – ' + clock(S.from + S.len);
+    $('back').hidden = $('next').hidden = dur <= PAGE; $('back').disabled = v0 <= 0; $('next').disabled = v0 + vw >= dur - 0.01;
   }
   const span = () => S.segs.length ? [S.segs[0].start * DT, S.segs[S.segs.length - 1].end * DT] : [0, 1];
   function drawChart() {
@@ -216,7 +225,7 @@
   }
 
   // ---- Practice ----
-  const speed = () => +$('speed').value, along = () => $('along').getAttribute('aria-pressed') === 'true', looping = () => $('loop').getAttribute('aria-pressed') === 'true';
+  const speed = () => S.speed / 100, along = () => $('along').getAttribute('aria-pressed') === 'true', looping = () => $('loop').getAttribute('aria-pressed') === 'true';
   // Rough live guide. Find how early or late the last moments are overall, then judge this pitch at that timing.
   const recent = [];
   const matches = (t, cents) => {
@@ -332,8 +341,12 @@
   // Play the part of the last try that belongs to the chosen swaras.
   $('hearMe').onclick = () => { const s = S.take.results.slice(S.a, S.b + 1).filter((r) => r?.span).map((r) => r.span); if (s.length) hear(mine, s[0][0] * DT, s[s.length - 1][1] * DT, 1); };
   $('all').onclick = () => { if (S.phase) stop(); S.a = 0; S.b = S.segs.length - 1; render(); };
+  // From 50% to 100% in steps of 10. A change during practice applies from the next playing.
+  const setSpeed = (v) => { S.speed = Math.max(50, Math.min(100, v)) || 100; $('rate').textContent = S.speed + '%'; $('slower').disabled = S.speed === 50; $('faster').disabled = S.speed === 100; };
+  $('slower').onclick = () => { setSpeed(S.speed - 10); save(); }; $('faster').onclick = () => { setSpeed(S.speed + 10); save(); };
+  setSpeed(saved().speed);
   $('more').onclick = () => { S.allNotes = true; render(); };
-  $('loop').onclick = () => { const on = !looping(); $('loop').setAttribute('aria-pressed', on); $('loop').textContent = on ? 'On' : 'Off'; };
+  $('loop').onclick = () => { const on = !looping(); $('loop').setAttribute('aria-pressed', on); };
   const mode = (on) => { if (S.phase) { stop(); render(); } $('along').setAttribute('aria-pressed', on); $('turns').setAttribute('aria-pressed', !on); status(on ? 'Use headphones' : 'Ready'); };
   $('along').onclick = () => mode(true); $('turns').onclick = () => mode(false);
   const sheet = $('sheet');
@@ -361,12 +374,31 @@
   };
   $('chart').onclick = (e) => { const r = $('chart').getBoundingClientRect(), [t0, t1] = span(), t = t0 + (e.clientX - r.left) / r.width * (t1 - t0), i = S.segs.findIndex((s) => t < s.end * DT); if (i >= 0) pick(i); };
   $('scroll').onscroll = drawChart;
+  // Drag either handle, drag the middle to move the portion, or tap elsewhere to bring it there.
   let grab = null;
-  const at = (e) => { const r = $('over').getBoundingClientRect(); return Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * S.y.length / RATE; };
-  $('over').onpointerdown = (e) => { grab = at(e); $('over').setPointerCapture(e.pointerId); };
-  $('over').onpointermove = (e) => { if (grab === null) return; const t = at(e); if (Math.abs(t - grab) > 1) { S.from = Math.min(t, grab); S.len = Math.min(30, Math.abs(t - grab)); drawOver(); } };
-  $('over').onpointerup = (e) => { if (grab === null) return; const t = at(e); if (Math.abs(t - grab) <= 1) S.from = t; grab = null; stop(); useWindow(true); };
-  $('over').onpointercancel = () => { grab = null; };
+  const seconds = (e) => { const r = $('over').getBoundingClientRect(), [v0, vw] = view(); return v0 + Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * vw; };
+  const portion = (a, b, held) => {
+    const d = S.y.length / RATE;
+    if (held === 'g0') { a = Math.max(0, Math.min(a, b - 1)); b = Math.min(b, a + 30); }
+    else if (held === 'g1') { b = Math.min(d, Math.max(b, a + 1)); a = Math.max(a, b - 30); }
+    else { const n = b - a; a = Math.max(0, Math.min(d - n, a)); b = a + n; }
+    S.from = a; S.len = b - a; drawOver();
+  };
+  $('strip').onpointerdown = (e) => {
+    if (!S.y || e.button) return;
+    stop(); status('');
+    const t = seconds(e), held = e.target.id === 'g0' || e.target.id === 'g1' ? e.target.id : 'sel';
+    if (e.target.id === 'over') portion(t - S.len / 2, t + S.len / 2);
+    grab = { held, t, a: S.from, b: S.from + S.len }; $('strip').setPointerCapture(e.pointerId);
+  };
+  $('strip').onpointermove = (e) => { if (!grab) return; const by = seconds(e) - grab.t; portion(grab.a + (grab.held === 'g1' ? 0 : by), grab.b + (grab.held === 'g0' ? 0 : by), grab.held); };
+  $('strip').onpointerup = $('strip').onpointercancel = () => { if (!grab) return; grab = null; useWindow(true); };
+  for (const id of ['g0', 'g1']) $(id).onkeydown = (e) => {
+    const by = { ArrowLeft: -0.5, ArrowDown: -0.5, ArrowRight: 0.5, ArrowUp: 0.5 }[e.key]; if (!by) return;
+    e.preventDefault(); stop(); portion(S.from + (id === 'g0' ? by : 0), S.from + S.len + (id === 'g1' ? by : 0), id); useWindow(true);
+  };
+  const turn = (by) => { S.page = Math.max(0, Math.min(Math.ceil(S.y.length / RATE / PAGE) - 1, S.page + by)); drawOver(); };
+  $('back').onclick = () => turn(-1); $('next').onclick = () => turn(1);
   const ro = new ResizeObserver(() => render()); ro.observe($('scroll'));
 
   // ---- Start ----
