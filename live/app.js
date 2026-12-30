@@ -340,7 +340,7 @@
   $('gear').onclick = () => { if (S.phase) { stop(); status('Ready'); } sheet.showModal(); render(); };
   $('close').onclick = () => sheet.close();
   sheet.onclick = (e) => { if (e.target === sheet) sheet.close(); };
-  $('file').onchange = async (e) => { const f = e.target.files[0]; if (!f) return; await open(f, f.name); store('readwrite', (s) => s.put(f, 'clip')); e.target.value = ''; };
+  $('file').onchange = async (e) => { const f = e.target.files[0]; if (!f) return; await open(f, f.name); if (S.segs.length) { sheet.showModal(); render(); } store('readwrite', (s) => s.put(f, 'clip')); e.target.value = ''; };
   const moved = () => { stop(); S.from = +$('from').value || 0; S.len = +$('len').value || 12; useWindow(true); };
   $('from').onchange = moved; $('len').onchange = moved;
   const setSa = (hz) => { if (!(hz >= 50 && hz <= 600) || !S.teacher) return; stop(); S.sa = hz; if (!S.mySaSet) S.mySa = hz; S.take = null; label(); save(); render(); status('Ready'); };

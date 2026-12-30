@@ -11,7 +11,7 @@ async function run(name, { mic, along = false, loop = false, size, wantStatus, w
   await p.goto(`http://localhost:${server.address().port}/`);
   await p.setInputFiles('#file', `${dir}/teacher.wav`);
   await p.waitForFunction(() => document.getElementById('name').textContent === 'teacher.wav' && document.getElementById('status').textContent === 'Ready');
-  await p.click('#gear'); await p.fill('#sa', '146.8'); await p.press('#sa', 'Tab'); await p.fill('#mySa', '146.8'); await p.press('#mySa', 'Tab');
+  await p.fill('#sa', '146.8'); await p.press('#sa', 'Tab'); await p.fill('#mySa', '146.8'); await p.press('#mySa', 'Tab');
   if (!loop) await p.click('#loop'); if (shots && size) await p.screenshot({ path: `${shots}/live_${name}_settings.png` }); await p.click('#close');
   if (along) await p.click('#along');
   await p.click('#go');
@@ -23,9 +23,13 @@ async function run(name, { mic, along = false, loop = false, size, wantStatus, w
   const status = await p.textContent('#status'), notes = await p.$$eval('#notes li', (x) => x.map((e) => [...e.querySelectorAll('b, span span')].map((y) => y.textContent).join(': '))), names = await p.$$eval('#names button', (x) => x.map((e) => e.textContent)), wide = await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
   if (shots) await p.screenshot({ path: `${shots}/live_${name}.png` });
   let extra = after ? await after(p) : '';
+  // The clip and its settings are still there after a reload.
+  await p.reload();
+  await p.waitForFunction(() => document.getElementById('name').textContent === 'teacher.wav' && document.getElementById('status').textContent === 'Ready', null, { timeout: 15000 });
+  const kept = await p.inputValue('#sa');
   await b.close();
-  const ok = wantStatus.test(status) && JSON.stringify(notes) === JSON.stringify(wantNotes) && !errors.length && wide && extra !== false && (wantOrange === undefined || (wantOrange ? orange > 0.05 : orange < 0.05));
-  console.log(ok ? 'ok  ' : 'FAIL', name, JSON.stringify({ status, notes, names, errors, wide, orange: +orange.toFixed(2), extra }));
+  const ok = wantStatus.test(status) && JSON.stringify(notes) === JSON.stringify(wantNotes) && !errors.length && wide && extra !== false && kept === '146.8' && (wantOrange === undefined || (wantOrange ? orange > 0.05 : orange < 0.05));
+  console.log(ok ? 'ok  ' : 'FAIL', name, JSON.stringify({ status, notes, names, errors, wide, kept, orange: +orange.toFixed(2), extra }));
   return ok;
 }
 (async () => {
