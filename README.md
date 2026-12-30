@@ -6,6 +6,7 @@ Compares a student's recording of a phrase with the teacher's and says which swa
 - `tests/`: synthesized phrases with known mistakes. Run `pytest`.
 - `live/`: the practice page (`index.html`, `app.js`) and the same comparison in JavaScript (`engine.js`). Serve the folder over http://localhost or HTTPS so the microphone works. An optional `sample.mp3` beside it opens first; it is never committed.
 - `mock/`: the earlier sample screen, with synthesized players.
+- `index.html`: sends visitors of the GitHub Pages site to `live/`.
 - `recordings/`: real clips. Never committed.
 
 Setup: `python3 -m venv .venv && .venv/bin/pip install -r requirements.txt`
