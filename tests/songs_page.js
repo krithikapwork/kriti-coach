@@ -17,8 +17,8 @@ const server = http.createServer((q, r) => { const f = path.join(live, q.url ===
   if (shots) await p.screenshot({ path: `${shots}/songs.png` });
   await p.click('#song-list li:nth-child(2) button'); await at('Song one.wav'); check(await p.inputValue('#sa') === '146.8', 'first song keeps its Sa');
   await p.reload(); await at('Song one.wav'); await rows(); await p.click('#song-list li:nth-child(3) button'); await at('Song two.wav'); check(await p.inputValue('#sa') === '110.0', 'second song keeps its Sa after a reload');
-  await p.click('#names button:nth-child(1)'); if (shots) await p.screenshot({ path: `${shots}/set_sa.png` });
-  await p.click('#setSa'); await at('Song two.wav'); check((await p.textContent('#names button:nth-child(1)')).includes('S'), 'Set as Sa renames the swara: ' + await p.inputValue('#sa'));
+  await p.click('#names button:nth-child(1)'); await p.click('#gear'); if (shots) await p.screenshot({ path: `${shots}/set_sa.png` });
+  await p.click('#setSa'); await p.click('#close'); await at('Song two.wav'); check((await p.textContent('#names button:nth-child(1)')).includes('S'), 'Set as Sa renames the swara: ' + await p.inputValue('#sa'));
   await rows(); const x = p.locator('#song-list li:nth-child(3) .x'); await x.click(); await x.click(); await p.waitForFunction(() => document.querySelectorAll('#song-list li').length === 3); check(true, 'remove needs a second tap');
   check(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth) && !errors.length, 'fits the screen, no errors ' + errors.join());
   await b.close(); server.close();

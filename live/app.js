@@ -1,6 +1,6 @@
 {
   const V = window.Veena, $ = (id) => document.getElementById(id), RATE = 32000, DT = V.DT;
-  const S = { y: null, name: '', from: 0, len: 12, teacher: null, sa: 146.8, mySa: null, segs: [], a: 0, b: 0, take: null, live: null, head: null, run: 0, phase: '', speed: 100, page: 0, noTalam: true, zoom: 1 };
+  const S = { y: null, name: '', from: 0, len: 12, teacher: null, sa: 146.8, mySa: null, segs: [], a: 0, b: 0, take: null, live: null, head: null, run: 0, phase: '', speed: 100, sel: false, stale: false, noTalam: true, zoom: 1 };
   const off = (s) => S.noTalam && s.talam;      // a talam string, hidden and not marked
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   const status = (t) => { $('status').textContent = t; };
@@ -44,96 +44,70 @@
     const pad = new Array(RATE * 0.3).fill(0);
     return Float32Array.from([...pad, ...out, ...pad]);
   }
-  // The whole song. It starts from the beginning, carries on where it was paused, and follows a moved portion.
+  // The whole song. The white slider is its place, shown on the track and on the graph alike.
   const song = new Audio(), ICON = (d) => '<svg width="24" height="24" viewBox="0 0 24 24" fill="#fff" aria-hidden="true"><path d="' + d + '"/></svg>';
-  const songButton = (on) => { $('song').innerHTML = ICON(on ? 'M6 4.5h4v15H6zM14 4.5h4v15h-4z' : 'M7 4.5v15l12-7.5z'); $('song').setAttribute('aria-label', on ? 'Pause the song' : 'Play the whole song'); };
-  let held = null;      // the place under the finger while the dot is dragged
-  const spot = () => held ?? song.currentTime;
+  const songButton = (on) => { $('song').innerHTML = ICON(on ? 'M6 4.5h4v15H6zM14 4.5h4v15h-4z' : 'M7 4.5v15l12-7.5z'); $('song').setAttribute('aria-label', on ? 'Pause the song' : 'Play the song from here'); };
+  let held = null;      // the place under the finger while a slider is dragged
+  const total = () => S.y.length / RATE, spot = () => (S.head !== null ? S.from + S.head : held ?? song.currentTime);
   const pauseSong = () => song.pause();
-  const loadSong = (blob) => { song.pause(); if (song.src) URL.revokeObjectURL(song.src); song.src = URL.createObjectURL(blob); $('now').hidden = true; pieces.clear(); };
+  const loadSong = (blob) => { song.pause(); if (song.src) URL.revokeObjectURL(song.src); song.src = URL.createObjectURL(blob); cache = null; };
   song.onplay = async () => {
     songButton(true);
     while (!song.paused) {
-      const t = song.currentTime, page = Math.min(Math.floor(t / PAGE), Math.max(0, Math.ceil(S.y.length / RATE / PAGE) - 1));
-      if (page !== S.page) { S.page = page; }
-      drawOver(); drawFlow(); await frame();
-    }
-  };
-  song.onpause = () => { songButton(false); drawOver(); };
-  song.onended = () => { song.currentTime = 0; showFlow(false); status('Ready'); };
-  // The song's swaras are worked out ten seconds at a time, off to the side, a little ahead of the music.
-  const PIECE = 10, EDGE = 1, pieces = new Map();
-  let worker = null, job = 0;
-  const helper = () => {
-    if (worker) return worker;
-    const code = 'importScripts(' + JSON.stringify(document.querySelector('script[src^="engine.js"]').src) + ');onmessage=(e)=>{const{id,y,sa}=e.data;let segs=[],cents=new Float32Array(0);try{const t=Veena.track(y),c=Veena.filled(t,sa);segs=Veena.markTalam(Veena.segment(t,sa)).map((s)=>({talam:s.talam,far:s.far,start:s.start,end:s.end,name:s.name,reach:[s.m.centre,...s.m.pulls]}));cents=Float32Array.from(c,(v,i)=>isNaN(t.f0[i])?NaN:v)}catch(x){}postMessage({id,segs,cents})}';
-    worker = new Worker(URL.createObjectURL(new Blob([code], { type: 'text/javascript' })));
-    worker.onmessage = (e) => { for (const [k, p] of pieces) if (p.id === e.data.id) {
-      const t0 = Math.max(0, k * PIECE - EDGE), a = k * PIECE, b = a + PIECE;
-      p.segs = e.data.segs.map((s) => ({ ...s, start: t0 + s.start * DT, end: t0 + s.end * DT })).filter((s) => s.start >= a && s.start < b || k === 0 && s.start < b);
-      p.line = []; e.data.cents.forEach((c, i) => { const t = t0 + i * DT; if (t >= a && t < b) p.line.push([t, c]); });
-      if (song.paused) drawFlow();
-    } };
-    return worker;
-  };
-  function prepare(t) {
-    if ([...pieces.values()].some((p) => !p.line)) return;      // one at a time
-    const n = Math.ceil(S.y.length / RATE / PIECE), k0 = Math.floor(t / PIECE);
-    for (const k of [k0, k0 + 1, k0 - 1, k0 + 2]) if (k >= 0 && k < n && !pieces.has(k)) {
-      const id = ++job, y = half(S.y.slice(Math.max(0, k * PIECE - EDGE) * RATE, ((k + 1) * PIECE + EDGE) * RATE));
-      pieces.set(k, { id }); helper().postMessage({ id, y, sa: S.sa }, [y.buffer]); return;
-    }
-  }
-  const flow = { lo: null, hi: null, sec: 6, at: 0.4 };
-  const showFlow = (on) => { $('flow').hidden = !on; if (on) flow.lo = null; };
-  const onScreen = (list, a, sec) => list.flatMap((p) => p.line).filter(([s, c]) => s >= a && s <= a + sec && !isNaN(c));
-  function drawFlow() {
-    if ($('flow').hidden) return;
-    const t = spot(); prepare(t);
-    const [g, w, full] = fit($('flow')), h = full - 54, sec = flow.sec / S.zoom, a = t - sec * flow.at, X = (s) => (s - a) / sec * w;
-    const near = [...pieces.values()].filter((p) => p.line && p.line.length && p.line[0][0] < a + sec + 4 && p.line[p.line.length - 1][0] > a - 4);
-    const hidden = near.flatMap((p) => p.segs).filter(off), segs = near.flatMap((p) => p.segs).filter((s) => !off(s) && s.end > a - 4 && s.start < a + sec + 4).sort((p, q) => p.start - q.start), long = segs.filter((s) => !s.far && s.end - s.start > 0.25), reach = (long.length ? long : segs).flatMap((s) => s.reach);   // brief slips do not set the height
-    if (reach.length) {      // ease the height, so the graph does not jump
-      let lo = Math.min(...reach) - 200, hi = Math.max(...reach) + 200;
-      if (S.zoom > 1) {
-        const level = segs.filter((s) => !s.far && s.end > a && s.start < a + sec), seen = onScreen(near, a, sec).filter(([s]) => level.some((q) => s >= q.start && s < q.end)).map((q) => q[1]);
-        [lo, hi] = room(seen) || [flow.lo ?? lo, flow.hi ?? hi];
+      if (held === null) {
+        const next = Math.min(S.from + S.len, total() - S.len);      // the part after this one is worked out ahead of time
+        if (song.currentTime > S.from + S.len * 0.3 && next > S.from + 0.05 && !S.stale) analyse(next, S.len);
+        reach(song.currentTime, true); mark(true);
       }
-      if (flow.lo === null || song.paused) { flow.lo = lo; flow.hi = hi; } else { flow.lo += (lo - flow.lo) * 0.06; flow.hi += (hi - flow.hi) * 0.06; }
+      await frame();
     }
-    const Y = (c) => (flow.hi - c) / (flow.hi - flow.lo) * h;
-    const used = new Set(reach.map((c) => Math.round(c / 100) * 100)), guides = flow.lo === null ? [] : S.zoom > 1 ? steps(flow.lo, flow.hi) : [...used].sort((p, q) => q - p);
-    lines(g, w, guides, used, Y); g.strokeStyle = '#5b2738'; g.beginPath();
-    for (const s of segs) { g.moveTo(X(s.start), 0); g.lineTo(X(s.start), h); }
-    g.stroke();
-    g.strokeStyle = '#a87e8c'; g.lineWidth = S.zoom > 1 ? 8 : 11; g.lineJoin = g.lineCap = 'round'; g.beginPath(); let last = null;
-    for (const p of near.sort((x, y) => x.line[0][0] - y.line[0][0])) for (const [s, c] of p.line) {
-      if (s < a - 0.2 || s > a + sec + 0.2) continue;
-      if (isNaN(c) || hidden.some((q) => s >= q.start && s < q.end) || c < flow.lo || c > flow.hi) { last = null; continue; }
-      last === null ? g.moveTo(X(s), Y(c)) : g.lineTo(X(s), Y(c)); last = s;
+  };
+  song.onpause = () => { songButton(false); mark(); };
+  song.onended = () => { reach(0); song.currentTime = 0; mark(true); status('Ready'); };
+  // Swaras of a part, worked out off to the side so that nothing stops moving.
+  let worker = null, cache = null, job = 0, loading = false;
+  const jobs = new Map();
+  function analyse(from, len) {
+    const key = [from.toFixed(3), len.toFixed(3), S.sa].join(' ');
+    if (cache?.key === key) return cache.done;
+    if (!worker) {
+      const code = 'importScripts(' + JSON.stringify(document.querySelector('script[src^="engine.js"]').src) + ');onmessage=(e)=>{const{id,y,sa}=e.data;try{const teacher=Veena.track(y);postMessage({id,teacher,segs:Veena.markTalam(Veena.segment(teacher,sa)),cents:Veena.filled(teacher,sa)})}catch(x){postMessage({id,error:x.message})}}';
+      worker = new Worker(URL.createObjectURL(new Blob([code], { type: 'text/javascript' })));
+      worker.onmessage = (e) => { jobs.get(e.data.id)(e.data); jobs.delete(e.data.id); };
     }
-    g.stroke();
-    g.fillStyle = '#fff'; g.fillRect(w * flow.at - 1, 0, 2, h);
-    names(g, guides, used, Y);
-    g.textAlign = 'center'; let end = -99;
-    const now = segs.findLast((s) => s.start <= t && s.end > t);
-    for (const s of segs) {
-      const x0 = X(s.start), x1 = X(s.end), on = s === now, n = pretty(s.name);
-      g.fillStyle = on ? '#ffa53d' : '#5b2738'; g.fillRect(x0 + 1, h, x1 - x0 - 2, 4);
-      g.font = on ? '700 26px "Anek Latin",system-ui' : '600 19px "Anek Latin",system-ui';
-      const half = g.measureText(n).width / 2, x = (x0 + x1) / 2;
-      if (!on && (x - half < end + 4 || (now && s.start < now.start && x + half > (X(now.start) + X(now.end)) / 2 - 24))) continue;
-      g.fillStyle = on ? '#ffb866' : '#fff'; g.fillText(n, x, h + 26); end = x + half;
+    const id = ++job, y = half(S.y.slice(Math.round(from * RATE), Math.round((from + len) * RATE)));
+    cache = { key, done: new Promise((ok) => jobs.set(id, ok)) }; worker.postMessage({ id, y, sa: S.sa }, [y.buffer]);
+    return cache.done;
+  }
+  // Move the yellow part so that it holds this place. While playing, it moves on by its whole length.
+  function reach(t, playing) {
+    const last = Math.max(0, total() - S.len); let from = S.from;
+    if (t < from) from = t; else if (t >= from + S.len) from = playing && t < from + S.len + 1 ? from + S.len : playing ? t : t - S.len;
+    from = Math.max(0, Math.min(last, from));
+    if (Math.abs(from - S.from) < 0.02) return;
+    S.from = from; S.stale = true; S.sel = false; S.take = S.live = null; $('wide').classList.add('stale');
+    $('go').disabled = $('hearT').disabled = $('hearMe').disabled = $('pick').disabled = true; drawOver(); load();
+  }
+  async function load() {
+    if (loading) return; loading = true;
+    while (S.stale) {
+      const { y, from, len, sa } = S, d = await analyse(from, len);
+      if (!S.stale || S.y !== y || S.from !== from || S.len !== len || S.sa !== sa) continue;      // it has moved since
+      S.stale = false; S.teacher = d.error ? null : d.teacher; S.segs = d.segs || []; S.cents = d.cents; S.a = 0; S.b = S.segs.length - 1; height.lo = null;
+      if (d.error) status(d.error);
+      $('from').value = S.from.toFixed(1); $('len').value = S.len.toFixed(1);
+      player(audio, S.y.slice(Math.round(from * RATE), Math.round((from + len) * RATE)), RATE); save(); render(); mark(true);
     }
-    flow.segs = segs; flow.a = a; flow.shown = sec;
+    loading = false;
   }
   const audio = new Audio();
   const player = (el, y, rate) => { if (el.src) URL.revokeObjectURL(el.src); el.src = URL.createObjectURL(wav(y, rate)); };
   function useWindow(keepSa) {
-    S.from = Math.max(0, Math.min(S.from, S.y.length / RATE - 1)); S.len = Math.max(1, Math.min(30, S.len));
+    S.len = Math.min(total(), Math.max(1, Math.min(30, S.len))); S.from = Math.max(0, Math.min(S.from, total() - S.len)); S.stale = false;
     const y = S.y.slice(Math.round(S.from * RATE), Math.round((S.from + S.len) * RATE));
     $('from').value = S.from.toFixed(1); $('len').value = S.len.toFixed(1);
-    S.take = S.live = S.head = null;
+    S.take = S.live = S.head = null; S.sel = false;
+    if (!(song.currentTime >= S.from && song.currentTime < S.from + S.len)) song.currentTime = S.from;
     try {
       S.teacher = V.track(half(y));
       if (!keepSa) { S.sa = V.suggestSa(S.teacher); if (!S.mySaSet) S.mySa = S.sa; }
@@ -141,11 +115,10 @@
       status('Ready');
     } catch (e) { S.teacher = null; S.segs = []; status(e.message); }
     player(audio, y, RATE);
-    S.page = Math.floor(S.from / PAGE);
-    save(); render();
+    save(); render(); mark(true);
   }
   function label() {
-    S.segs = V.markTalam(V.segment(S.teacher, S.sa)); S.cents = V.filled(S.teacher, S.sa); S.a = 0; S.b = S.segs.length - 1;
+    S.segs = V.markTalam(V.segment(S.teacher, S.sa)); S.cents = V.filled(S.teacher, S.sa); S.a = 0; S.b = S.segs.length - 1; S.sel = false;
     height.lo = null; $('sa').value = S.sa.toFixed(1); $('mySa').value = S.mySa.toFixed(1);
   }
   async function open(blob, name, old) {
@@ -159,7 +132,7 @@
     S.name = name; $('name').textContent = name; loadSong(blob);
     if (old) { S.from = old.from; S.len = old.len; S.sa = old.sa; S.mySa = old.mySa; S.mySaSet = true; }
     else { S.mySaSet = false; S.len = Math.min(12, S.y.length / RATE); const first = S.y.findIndex((v) => Math.abs(v) > 0.03); S.from = Math.max(0, first / RATE - 0.3); }
-    peaks = null; useWindow(!!old);
+    peaks = null; song.currentTime = S.from; useWindow(!!old);
   }
 
   // ---- Drawing ----
@@ -170,27 +143,33 @@
     const g = cv.getContext('2d'); g.scale(r, r);
     return [g, w, h];
   };
-  // The track strip shows up to a minute at a time, so the handles stay easy to place on long recordings.
-  const PAGE = 60, view = () => { const d = S.y.length / RATE, w = Math.min(PAGE, d); return [Math.min(S.page * PAGE, d - w), w, d]; };
-  const clock = (t) => { t = Math.round(t * 10) / 10; return Math.floor(t / 60) + ':' + (t % 60).toFixed(1).padStart(4, '0'); };
+  const clock = (t) => Math.floor(t / 60) + ':' + String(Math.floor(t % 60)).padStart(2, '0');
   function drawOver() {
     const [g, w, h] = fit($('over'));
     if (!S.y || !w) return;
-    const [v0, vw, dur] = view(), key = w + ' ' + v0, X = (t) => Math.max(0, Math.min(1, (t - v0) / vw)) * 100;
-    if (!peaks || peaks.key !== key) { const st = vw * RATE / w, o = v0 * RATE; peaks = Array.from({ length: w }, (_, x) => { let m = 0; for (let i = Math.floor(o + x * st); i < o + (x + 1) * st; i += 8) m = Math.max(m, Math.abs(S.y[i] || 0)); return m; }); peaks.key = key; }
-    const top = Math.max(...peaks) || 1, a = X(S.from), b = X(S.from + S.len), seen = S.from < v0 + vw && S.from + S.len > v0;
-    peaks.forEach((p, x) => { const k = Math.max(1, p / top * (h - 12)), on = seen && x >= a * w / 100 && x <= b * w / 100; g.fillStyle = on ? '#f0cdd6' : '#83405a'; g.fillRect(x, (h - k) / 2, 1, k); });
-    $('sel').hidden = !seen; $('sel').style.left = a + '%'; $('sel').style.width = b - a + '%';
-    $('g0').hidden = !(S.from >= v0 && S.from < v0 + vw); $('g1').hidden = !(S.from + S.len > v0 && S.from + S.len <= v0 + vw + 0.01);
-    $('g0').style.left = a + '%'; $('g1').style.left = b + '%';
+    const dur = total();
+    if (!peaks || peaks.length !== w) { const st = S.y.length / w; peaks = Array.from({ length: w }, (_, x) => { let m = 0; for (let i = Math.floor(x * st); i < (x + 1) * st; i += 8) m = Math.max(m, Math.abs(S.y[i] || 0)); return m; }); }
+    const top = Math.max(...peaks) || 1, a = S.from / dur * 100, b = (S.from + S.len) / dur * 100;
+    peaks.forEach((p, x) => { const k = Math.max(1, p / top * (h - 12)), on = x >= a * w / 100 && x <= b * w / 100; g.fillStyle = on ? '#f0cdd6' : '#83405a'; g.fillRect(x, (h - k) / 2, 1, k); });
+    $('sel').style.left = $('g0').style.left = a + '%'; $('sel').style.width = b - a + '%'; $('g1').style.left = b + '%';
     [['g0', S.from], ['g1', S.from + S.len]].forEach(([id, t]) => { const e = $(id); e.setAttribute('aria-valuemin', 0); e.setAttribute('aria-valuemax', dur.toFixed(1)); e.setAttribute('aria-valuenow', t.toFixed(1)); e.setAttribute('aria-valuetext', clock(t)); });
-    const t = spot(), going = !song.paused || held !== null, at = (t - v0) / vw;
-    $('now').hidden = $('dot').hidden = at < 0 || at > 1.001; $('now').style.left = $('dot').style.left = at * 100 + '%';
-    $('dot').setAttribute('aria-valuemin', 0); $('dot').setAttribute('aria-valuemax', dur.toFixed(0)); $('dot').setAttribute('aria-valuenow', t.toFixed(0)); $('dot').setAttribute('aria-valuetext', clock(t));
-    $('time').textContent = going ? clock(t).slice(0, -2) + ' of ' + clock(dur).slice(0, -2) : clock(S.from) + ' – ' + clock(S.from + S.len);
-    $('back').hidden = $('next').hidden = dur <= PAGE; $('back').disabled = v0 <= 0; $('next').disabled = v0 + vw >= dur - 0.01;
+    // Lines from the yellow part to the graph: the graph is its close-up.
+    const W = $('wedge').clientWidth, x = $('strip').getBoundingClientRect().left - $('wedge').getBoundingClientRect().left, l = x + a * w / 100 - 14, r = x + b * w / 100 + 14;
+    $('wedge').setAttribute('viewBox', `0 0 ${W} 24`); $('wedge').innerHTML = `<path d="M${l} 0L2 24H${W - 2}L${r} 0Z" fill="#ffa53d2e"/><path d="M${l} 0L2 24M${r} 0L${W - 2} 24" stroke="#ffa53d" stroke-width="2" fill="none"/>`;
+    mark();
   }
-  const span = () => S.segs.length ? [S.segs[0].start * DT, S.segs[S.segs.length - 1].end * DT] : [0, 1];
+  // The white slider, in both places. Bring it into view on the graph when asked, and keep it still there while music plays.
+  function mark(into) {
+    if (!S.y) return;
+    const t = spot(), dur = total(), at = Math.max(0, Math.min(S.len, t - S.from)), s = $('scroll'), W = $('wide').clientWidth;
+    $('now').style.left = $('dot').style.left = t / dur * 100 + '%'; $('line').style.left = $('gdot').style.left = at / S.len * 100 + '%';
+    const px = at / S.len * W; $('gdot').style.setProperty('--e', Math.max(0, 12 - px) - Math.max(0, 12 - (W - px)) + 'px');      // the dot stays whole at either end
+    $('time').textContent = clock(t);
+    [['dot', t, 0, dur], ['gdot', t, S.from, S.from + S.len]].forEach(([id, v, a, b]) => { const e = $(id); e.setAttribute('aria-valuemin', a.toFixed(1)); e.setAttribute('aria-valuemax', b.toFixed(1)); e.setAttribute('aria-valuenow', v.toFixed(1)); e.setAttribute('aria-valuetext', clock(v)); });
+    if (into) { const x = at / S.len * W - s.scrollLeft; if (S.head !== null || !song.paused || x < 20 || x > s.clientWidth - 20) s.scrollLeft = at / S.len * W - s.clientWidth * 0.4; }
+    if (!S.stale) [...$('names').children].forEach((b, k) => b.classList.toggle('now', at >= S.segs[k]?.start * DT && at < S.segs[k]?.end * DT));
+  }
+  const span = () => [0, S.len];      // the graph shows the yellow part, no more and no less
   // Zoomed in, the height fits what is on screen, with a line for every swara step, so the size of a pull can be read off.
   const room = (cents) => { let lo = Infinity, hi = -Infinity; for (const c of cents) { if (c < lo) lo = c; if (c > hi) hi = c; } if (lo > hi) return null; const gap = Math.max(0, 400 - (hi - lo)) / 2 + 70; return [lo - gap, hi + gap]; };
   const steps = (lo, hi) => { const all = []; for (let c = Math.floor(hi / 100) * 100; c >= lo; c -= 100) all.push(c); return all; };
@@ -224,8 +203,6 @@
     if (Math.abs(lo - height.lo) + Math.abs(hi - height.hi) > 4) { cancelAnimationFrame(height.again); height.again = requestAnimationFrame(drawChart); } else { height.lo = lo; height.hi = hi; }
     lo = height.lo; hi = height.hi;
     const Y = (c) => Math.max(3, Math.min(h - 3, (hi - c) / (hi - lo) * h));
-    const chosen = S.a > 0 || S.b < S.segs.length - 1;
-    if (chosen) { g.fillStyle = '#4b1a2c'; const x = X(S.segs[S.a].start * DT); g.fillRect(x, 0, X(S.segs[S.b].end * DT) - x, h); }
     // One guide line for each swara the teacher holds or reaches.
     const used = new Set((level.length ? level : S.segs).flatMap((s) => [s.m.centre, ...s.m.pulls]).map((c) => Math.round(c / 100) * 100));
     const guides = S.zoom > 1 ? steps(lo, hi) : [...used].sort((a, b) => b - a);
@@ -247,7 +224,6 @@
       line(S.live.map((p, i) => (near(i, false) ? p : null)), '#ffa53d', 4, [9, 7]);
       line(S.live.map((p, i) => (near(i, true) ? p : null)), '#7ddcff', 4);
     }
-    if (S.head !== null) { g.fillStyle = '#fff'; g.fillRect(X(S.head) - 1, 0, 2, h); }
     names(g, guides, used, Y);
   }
   // The last try, except while a new one is running.
@@ -261,17 +237,15 @@
     box.replaceChildren(...S.segs.map((s, i) => {
       const b = document.createElement('button'), r = shownTake()?.results[i], bad = r && r.issues.length;
       b.hidden = off(s); b.dataset.i = i; b.style.left = (s.start * DT - t0) / (t1 - t0) * 100 + '%'; b.style.width = (s.end - s.start) * DT / (t1 - t0) * 100 + '%';
-      b.className = (r ? (bad ? 'bad ' : 'ok ') : '') + (i >= S.a && i <= S.b && (S.a > 0 || S.b < S.segs.length - 1) ? 'sel' : '');
+      b.className = (r ? (bad ? 'bad' : 'ok') : '');
       b.append(pretty(s.name));
       if (bad && (s.end - s.start) * DT / (t1 - t0) * $('wide').clientWidth > 58) { const m = document.createElement('small'); m.textContent = SHORT[r.issues[0][0]]; b.append(m); }
-      b.onclick = () => pick(i);
+      b.onclick = () => tap(s.start * DT);
       return b;
     }));
     if (keep !== undefined) box.children[keep]?.focus({ preventScroll: true });
-    const part = S.segs.length && (S.a > 0 || S.b < S.segs.length - 1), first = part ? pretty(S.segs[S.a].name) : '', last = part ? pretty(S.segs[S.b].name) : '';
-    $('all').hidden = !part; $('all').textContent = (S.a === S.b ? first : first + ' to ' + last) + '  ✕'; $('all').setAttribute('aria-label', 'Back to the whole phrase');
-    $('setSa').hidden = !(part && S.a === S.b); $('setSa').setAttribute('aria-label', 'Make ' + first + ' the Sa');
-    $('hearMe').disabled = !S.take; $('go').disabled = $('hearT').disabled = !S.segs.length;
+    $('wide').classList.toggle('stale', S.stale); drawBox(); mark();
+    $('hearMe').disabled = !S.take; $('go').disabled = $('hearT').disabled = S.stale || !S.segs.length; $('pick').disabled = S.stale || !S.segs.length; $('pick').hidden = !!S.phase;
     const list = shownTake() ? S.take.results.map((r, i) => ({ r, i })).filter((x) => x.r) : [], bad = list.filter((x) => x.r.issues.length);
     $('hint').hidden = !!list.length;
     $('score').textContent = !list.length ? '' : S.take.same ? list.length - bad.length + ' of ' + list.length + ' right' : 'Very different. Check My Sa.';
@@ -287,17 +261,26 @@
     text.append(...lines.slice(0, 2).map((t) => el('span', pretty(t[0].toUpperCase() + t.slice(1)))));
     if (lines.length > 2) text.append(el('span', '+' + (lines.length - 2) + ' more'));
     b.append(el('b', pretty(S.segs[i].name)), text, el('span', '›'));
-    b.onclick = () => { if (S.phase) { stop(); status('Ready'); } S.a = S.b = i; render(); show(i); };
+    b.onclick = () => { if (S.phase) { stop(); status('Ready'); } choose(i, i); show(i); };
     row.append(b);
     return row;
   }
   const show = (i) => { const [t0, t1] = span(), s = $('scroll'); s.scrollLeft = (S.segs[i].start * DT - t0) / (t1 - t0) * $('wide').clientWidth - s.clientWidth / 3; scrollTo({ top: 0, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); };
-  // Tap one swara, then another, to choose everything between them.
-  function pick(i) {
-    if (S.phase) stop();
-    if (S.a === S.b && i !== S.a && S.segs.length > 1) { const o = S.a; S.a = Math.min(o, i); S.b = Math.max(o, i); } else { S.a = S.b = i; }
-    render();
+  // ---- Green box: a smaller part of the graph ----
+  const swaras = () => S.segs.map((s, i) => i).filter((i) => !off(S.segs[i]));
+  function drawBox() {
+    const W = $('wide').clientWidth, on = S.sel && S.segs.length > 0;
+    for (const id of ['box', 'dim0', 'dim1', 'b0', 'b1']) $(id).hidden = !on;
+    $('pick').textContent = on ? pretty(S.segs[S.a].name) + (S.a === S.b ? '' : ' to ' + pretty(S.segs[S.b].name)) + '  ✕' : 'Select'; $('pick').setAttribute('aria-label', on ? 'Clear the selection' : 'Select a smaller part');
+    if (!on) return;
+    const x0 = S.segs[S.a].start * DT / S.len * W, x1 = S.segs[S.b].end * DT / S.len * W;
+    $('box').style.left = $('dim0').style.width = x0 + 'px'; $('box').style.width = x1 - x0 + 'px'; $('dim1').style.left = x1 + 'px';
+    [['b0', x0, x0 - 32, S.a], ['b1', x1, x1 - 12, S.b]].forEach(([id, x, l, i]) => { const e = $(id), at = Math.max(0, Math.min(W - 44, l)); e.style.left = at + 'px'; e.style.setProperty('--k', Math.max(11, Math.min(33, x - at)) + 'px'); e.setAttribute('aria-valuemin', 1); e.setAttribute('aria-valuemax', S.segs.length); e.setAttribute('aria-valuenow', i + 1); e.setAttribute('aria-valuetext', pretty(S.segs[i].name)); });
   }
+  function choose(a, b) { if (S.phase || !audio.paused) { stop(); status('Ready'); } S.a = a; S.b = b; S.sel = true; song.currentTime = S.from + S.segs[a].start * DT + 0.001; render(); }
+  const clearBox = () => { S.sel = false; S.a = 0; S.b = S.segs.length - 1; };
+  // Tapping the graph moves the white slider there, and nothing else.
+  function tap(t) { if (S.stale) return; if (S.phase || !audio.paused || !mine.paused) { stop(); render(); status('Ready'); } song.currentTime = S.from + Math.max(0, Math.min(S.len - 0.02, t + 0.001)); mark(); }
 
   // ---- Microphone ----
   let mic = null;
@@ -340,14 +323,8 @@
   }
 
   // ---- Practice ----
-  // Keep the graph moving with the music, and light up the swara being played.
-  function follow(t) {
-    S.head = t;
-    if (t !== null) { const s = $('scroll'); s.scrollLeft = (t - span()[0]) / (span()[1] - span()[0]) * $('wide').clientWidth - s.clientWidth * 0.4; }
-    const i = t === null ? -1 : S.segs.findIndex((s) => t >= s.start * DT && t < s.end * DT);
-    [...$('names').children].forEach((b, k) => b.classList.toggle('now', k === i));
-    drawChart();
-  }
+  // Keep the graph moving with the music.
+  function follow(t) { S.head = t; mark(true); drawChart(); }
   const speed = () => S.speed / 100, along = () => $('along').getAttribute('aria-pressed') === 'true', looping = () => $('loop').getAttribute('aria-pressed') === 'true';
   // Rough live guide. Find how early or late the last moments are overall, then judge this pitch at that timing.
   const recent = [];
@@ -375,7 +352,7 @@
     }
   }
   const frame = () => new Promise((r) => { const t = setTimeout(r, 60); requestAnimationFrame(() => { clearTimeout(t); r(); }); });
-  function stop() { showFlow(false); S.run++; S.phase = ''; audio.pause(); mine.pause(); pauseSong(); closeMic(); S.live = S.head = null; $('go').textContent = 'Start'; }
+  function stop() { if (S.head !== null) song.currentTime = S.from + S.head; S.run++; S.phase = ''; audio.pause(); mine.pause(); pauseSong(); closeMic(); S.live = S.head = null; $('go').textContent = 'Start'; }
   const mine = new Audio();
   async function play(el, t0, t1, rate, run, each) {
     el.pause(); el.preservesPitch = true; el.playbackRate = rate; el.currentTime = t0;
@@ -386,7 +363,7 @@
   async function cycle() {
     const run = ++S.run, alive = () => run === S.run;
     audio.pause(); mine.pause(); pauseSong();
-    $('go').textContent = 'Stop'; S.phase = 'wait'; status('Allow the microphone');
+    song.currentTime = S.from + S.segs[S.a].start * DT; $('go').textContent = 'Stop'; S.phase = 'wait'; render(); status('Allow the microphone');
     try { await getMic(); } catch (e) { if (alive()) { stop(); status(e.message); } return; }
     let n = 0;
     try {
@@ -466,27 +443,36 @@
       return false;
     }
   }
-  const hear = async (el, t0, t1, rate) => { stop(); const run = S.run; render(); try { await play(el, t0, t1, rate, run, (t) => { if (el === audio) follow(t); }); } catch (e) { status('Sound could not play.'); } if (run === S.run) { S.head = null; follow(null); } };
+  const hear = async (el, t0, t1, rate) => { stop(); const run = S.run; if (el === audio) song.currentTime = S.from + t0; render(); try { await play(el, t0, t1, rate, run, (t) => { if (el === audio) follow(t); }); } catch (e) { status('Sound could not play.'); } if (run === S.run) { S.head = null; follow(null); } };
 
   // ---- Controls ----
   $('go').onclick = () => { if (S.phase === 'you' && !along()) S.finish = true; else if (S.phase) { stop(); render(); status('Ready'); } else cycle(); };
   $('hearT').onclick = () => hear(audio, S.segs[S.a].start * DT, S.segs[S.b].end * DT, speed());
   // Play the part of the last try that belongs to the chosen swaras.
   $('hearMe').onclick = () => { const s = S.take.results.slice(S.a, S.b + 1).filter((r) => r?.span).map((r) => r.span); if (s.length) hear(mine, s[0][0] * DT, s[s.length - 1][1] * DT, 1); };
-  $('all').onclick = () => { if (S.phase) stop(); S.a = 0; S.b = S.segs.length - 1; render(); };
+  // Select puts a box around a few swaras near the white slider. Its handles do the rest.
+  $('pick').onclick = () => {
+    if (!audio.paused || !mine.paused) stop();
+    if (S.sel) { clearBox(); render(); return; }
+    const all = swaras(); if (!all.length) return;
+    const s = $('scroll'), W = $('wide').clientWidth, sec = s.clientWidth / W * S.len, left = s.scrollLeft / W * S.len, at = spot() - S.from, from = at >= left && at < left + sec * 0.6 ? at : left + sec * 0.25;
+    let k = all.findIndex((i) => S.segs[i].end * DT > from); if (k < 0) k = all.length - 1;
+    let z = k; while (z + 1 < all.length && S.segs[all[z]].end * DT < S.segs[all[k]].start * DT + sec * 0.35 && S.segs[all[z + 1]].end * DT < left + sec) z++;
+    choose(all[k], all[z]);
+  };
   // From 50% to 100% in steps of 10. A change during practice applies from the next playing.
   const setSpeed = (v) => { setTimeout(() => { song.playbackRate = speed(); }); S.speed = Math.max(50, Math.min(100, v)) || 100; $('rate').textContent = S.speed + '%'; $('slower').disabled = S.speed === 50; $('faster').disabled = S.speed === 100; };
   $('slower').onclick = () => { setSpeed(S.speed - 10); save(); }; $('faster').onclick = () => { setSpeed(S.speed + 10); save(); };
   setSpeed(saved().speed);
   const setTalam = (on) => { S.noTalam = on; $('talam').setAttribute('aria-pressed', on); $('talam').textContent = on ? 'On' : 'Off'; };
   setTalam(saved().noTalam !== false);
-  $('talam').onclick = () => { setTalam(!S.noTalam); S.take = null; save(); render(); drawFlow(); };
+  $('talam').onclick = () => { setTalam(!S.noTalam); S.take = null; save(); render(); };
   $('more').onclick = () => { S.allNotes = true; render(); };
   $('loop').onclick = () => { const on = !looping(); $('loop').setAttribute('aria-pressed', on); };
   const mode = (on) => { if (S.phase) { stop(); render(); } $('along').setAttribute('aria-pressed', on); $('turns').setAttribute('aria-pressed', !on); status(on ? 'Use headphones' : 'Ready'); };
   $('along').onclick = () => mode(true); $('turns').onclick = () => mode(false);
-  const sheet = $('sheet');
-  $('gear').onclick = () => { if (S.phase) { stop(); status('Ready'); } sheet.showModal(); render(); };
+  const sheet = $('sheet'), offerSa = () => { const s = under(); $('setSa').hidden = !s; if (s) $('setSa').textContent = 'Use ' + pretty(s.name); };
+  $('gear').onclick = () => { if (S.phase) { stop(); status('Ready'); } sheet.showModal(); render(); offerSa(); };
   $('close').onclick = () => sheet.close();
   sheet.onclick = (e) => { if (e.target === sheet) sheet.close(); };
   // Every uploaded song is kept in this browser, with its own Sa and portion.
@@ -496,7 +482,7 @@
     const before = S.y; await open(f, f.name); if (S.y === before) return;
     navigator.storage?.persist?.().catch(() => {});
     if (await store('readwrite', (s) => s.put(f, KEY + f.name)) === null) status('Opened, but not saved. Storage may be full.');
-    if (S.segs.length) { sheet.showModal(); render(); }
+    if (S.segs.length) { sheet.showModal(); render(); offerSa(); }
   };
   const list = $('songs');
   const openSong = async (name) => {
@@ -522,9 +508,10 @@
   list.onclick = (e) => { if (e.target === list) list.close(); };
   const moved = () => { stop(); S.from = +$('from').value || 0; S.len = +$('len').value || 12; useWindow(true); };
   $('from').onchange = moved; $('len').onchange = moved;
-  const setSa = (hz) => { if (!(hz >= 50 && hz <= 600) || !S.teacher) return; stop(); S.sa = hz; pieces.clear(); if (!S.mySaSet) S.mySa = hz; S.take = null; label(); save(); render(); status('Ready'); };
+  const setSa = (hz) => { if (!(hz >= 50 && hz <= 600) || !S.teacher) return; stop(); S.sa = hz; if (!S.mySaSet) S.mySa = hz; S.take = null; label(); save(); render(); offerSa(); status('Ready'); };
   $('sa').onchange = () => setSa(+$('sa').value);
-  $('setSa').onclick = () => { const c = S.segs[S.a].m.centre; let hz = S.sa * 2 ** (c / 1200); while (hz > 260) hz /= 2; while (hz < 90) hz *= 2; setSa(hz); };
+  const under = () => { const t = (spot() - S.from) / DT; return S.segs.find((s) => t >= s.start && t < s.end && !off(s)); };      // the swara under the white slider
+  $('setSa').onclick = () => { const s = under(); if (!s) return; const c = s.m.centre; let hz = S.sa * 2 ** (c / 1200); while (hz > 260) hz /= 2; while (hz < 90) hz *= 2; setSa(hz); };
   $('mySa').onchange = () => { const v = +$('mySa').value; if (v >= 50 && v <= 600) { S.mySa = v; S.mySaSet = true; save(); } };
   $('findSa').onclick = async () => {
     sheet.close(); stop(); const run = S.run; S.phase = 'wait'; $('go').textContent = 'Stop'; status('Pluck your Sa');
@@ -538,17 +525,14 @@
       S.mySa = hz; S.mySaSet = true; $('mySa').value = hz.toFixed(1); save(); status('Your Sa is ' + hz.toFixed(1) + ' Hz');
     } catch (e) { if (run === S.run) { stop(); status(e.message); } }
   };
-  $('chart').onclick = (e) => { const r = $('chart').getBoundingClientRect(), [t0, t1] = span(), t = t0 + (e.clientX - r.left + $('scroll').scrollLeft) / $('wide').clientWidth * (t1 - t0), i = S.segs.findIndex((s) => t < s.end * DT); if (i >= 0 && !off(S.segs[i])) pick(i); };
+  $('chart').onclick = (e) => { const r = $('wide').getBoundingClientRect(); tap((e.clientX - r.left) / r.width * S.len); };
   $('scroll').onscroll = drawChart;
-  // Zoom with − and +, by pinching, or with a trackpad. The place under the fingers stays put.
+  // Zoom by pinching, or with a trackpad. The place under the fingers stays put.
   const zoom = (z, x) => {
     z = Math.max(1, Math.min(8, z)); if (z === S.zoom) return;
     const s = $('scroll'), at = (s.scrollLeft + x) / $('wide').clientWidth;
-    S.zoom = z; render(); s.scrollLeft = at * $('wide').clientWidth - x; drawChart(); drawFlow();
-    $('out').disabled = z === 1; $('in').disabled = z === 8;
+    S.zoom = z; render(); s.scrollLeft = at * $('wide').clientWidth - x; drawChart();
   };
-  const middle = () => { const w = $('scroll').clientWidth; if (S.a === 0 && S.b === S.segs.length - 1) return w / 2; const [t0, t1] = span(), x = ((S.segs[S.a].start + S.segs[S.b].end) / 2 * DT - t0) / (t1 - t0) * $('wide').clientWidth - $('scroll').scrollLeft; return x > 0 && x < w ? x : w / 2; };
-  $('in').onclick = () => zoom(S.zoom * 1.6 > 7 ? 8 : S.zoom * 1.6, middle()); $('out').onclick = () => zoom(S.zoom / 1.6 < 1.1 ? 1 : S.zoom / 1.6, middle());
   let pinch = null;
   const fingers = (e) => { const [p, q] = e.touches; return { gap: Math.max(20, Math.hypot(p.clientX - q.clientX, p.clientY - q.clientY)), x: (p.clientX + q.clientX) / 2 - $('view').getBoundingClientRect().left }; };
   $('view').addEventListener('touchstart', (e) => { if (e.touches.length === 2) { e.preventDefault(); pinch = { ...fingers(e), zoom: S.zoom }; } }, { passive: false });
@@ -557,13 +541,15 @@
   $('view').addEventListener('wheel', (e) => { if (!e.ctrlKey) return; e.preventDefault(); zoom(S.zoom * Math.exp(-e.deltaY / 150), e.clientX - $('view').getBoundingClientRect().left); }, { passive: false });
   // Drag either handle, drag the middle to move the portion, or tap elsewhere to bring it there.
   let grab = null;
-  const seconds = (e) => { const r = $('over').getBoundingClientRect(), [v0, vw] = view(); return v0 + Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * vw; };
+  const seconds = (e) => { const r = $('over').getBoundingClientRect(); return Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * total(); };
   const portion = (a, b, held) => {
     const d = S.y.length / RATE;
     if (held === 'g0') { a = Math.max(0, Math.min(a, b - 1)); b = Math.min(b, a + 30); }
     else if (held === 'g1') { b = Math.min(d, Math.max(b, a + 1)); a = Math.max(a, b - 30); }
     else { const n = b - a; a = Math.max(0, Math.min(d - n, a)); b = a + n; }
-    S.from = a; S.len = b - a; drawOver();
+    S.from = a; S.len = b - a; S.stale = true; $('wide').classList.add('stale');
+    if (held === 'sel') song.currentTime = a; else song.currentTime = Math.max(a, Math.min(b - 0.05, song.currentTime));
+    drawOver();
   };
   $('strip').onpointerdown = (e) => {
     if (!S.y || e.button) return;
@@ -573,58 +559,65 @@
     grab = { held, t, a: S.from, b: S.from + S.len }; $('strip').setPointerCapture(e.pointerId);
   };
   $('strip').onpointermove = (e) => { if (!grab) return; const by = seconds(e) - grab.t; portion(grab.a + (grab.held === 'g1' ? 0 : by), grab.b + (grab.held === 'g0' ? 0 : by), grab.held); };
-  $('strip').onpointerup = $('strip').onpointercancel = () => { if (!grab) return; grab = null; song.currentTime = S.from; useWindow(true); };
+  $('strip').onpointerup = $('strip').onpointercancel = () => { if (!grab) return; grab = null; useWindow(true); };
   for (const id of ['g0', 'g1']) $(id).onkeydown = (e) => {
     const by = { ArrowLeft: -0.5, ArrowDown: -0.5, ArrowRight: 0.5, ArrowUp: 0.5 }[e.key]; if (!by) return;
     e.preventDefault(); stop(); portion(S.from + (id === 'g0' ? by : 0), S.from + S.len + (id === 'g1' ? by : 0), id); useWindow(true);
   };
-  // Drag the white dot, or tap beside it, to go to any place in the song. The chosen portion stays as it is.
-  const goTo = (t) => {
-    const d = S.y.length / RATE; t = Math.max(0, Math.min(d - 0.05, t));
-    if (S.phase || $('flow').hidden) { const was = !song.paused; stop(); render(); if (was) song.play().catch(() => {}); showFlow(true); status('Whole song'); }
-    return t;
-  };
-  let resume = false, finger = null, turning = 0;
-  const place = (e) => { const r = $('seek').getBoundingClientRect(), [v0, vw] = view(); return v0 + Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * vw; };
-  const look = () => { drawOver(); drawFlow(); };
-  $('seek').onpointerdown = (e) => {
-    if (!S.y || e.button) return;
-    resume = !song.paused; song.pause(); finger = e; held = goTo(place(e)); $('seek').setPointerCapture(e.pointerId); look();
-    // Held against either end, a long song moves on to the next minute.
-    turning = setInterval(() => {
-      const r = $('seek').getBoundingClientRect(), last = Math.max(0, Math.ceil(S.y.length / RATE / PAGE) - 1), to = S.page + (finger.clientX >= r.right - 2 ? 1 : finger.clientX <= r.left + 2 ? -1 : 0);
-      if (to !== S.page && to >= 0 && to <= last) { S.page = to; held = goTo(place(finger)); look(); }
-    }, 700);
-  };
-  $('seek').onpointermove = (e) => { if (held === null) return; finger = e; held = goTo(place(e)); look(); };
-  $('seek').onpointerup = $('seek').onpointercancel = () => {
-    if (held === null) return;
-    clearInterval(turning); song.currentTime = held; held = null; look();
-    if (resume) { song.preservesPitch = true; song.playbackRate = speed(); song.play().catch(() => {}); }
-  };
-  $('dot').onkeydown = (e) => {
-    const by = { ArrowLeft: -2, ArrowDown: -2, ArrowRight: 2, ArrowUp: 2, PageDown: -30, PageUp: 30 }[e.key]; if (!by) return;
-    e.preventDefault(); const t = goTo(song.currentTime + by); song.currentTime = t; S.page = Math.min(Math.floor(t / PAGE), Math.ceil(S.y.length / RATE / PAGE) - 1); look();
-  };
-  const turn = (by) => {
-    if (!song.paused) { song.currentTime = Math.max(0, Math.min(S.y.length / RATE - 0.05, (S.page + by) * PAGE)); return; }      // while playing, skip a minute
-    S.page = Math.max(0, Math.min(Math.ceil(S.y.length / RATE / PAGE) - 1, S.page + by)); drawOver(); };
+  // Drag the white slider on the track to go anywhere in the song, or on the graph to go anywhere in the yellow part.
+  function slider(lane, dot, place, steps) {
+    let resume = false, finger = null, edge = 0;
+    const go = (e) => { finger = e; held = place(e); if (lane === 'seek') reach(held); mark(lane === 'seek'); };
+    $(lane).onpointerdown = (e) => {
+      if (!S.y || e.button || (lane === 'glane' && S.stale)) return;
+      resume = !song.paused; song.pause(); if (S.phase || !audio.paused || !mine.paused) { stop(); render(); status('Ready'); }
+      $(lane).setPointerCapture(e.pointerId); go(e);
+      if (lane === 'glane') edge = setInterval(() => {      // at the side of the screen, bring more of the graph in
+        const s = $('scroll'), r = s.getBoundingClientRect(), by = finger.clientX > r.right - 24 ? 6 : finger.clientX < r.left + 24 ? -6 : 0;
+        if (by && finger.type === 'pointermove') { s.scrollLeft += by; held = place(finger); mark(); }
+      }, 16);
+    };
+    $(lane).onpointermove = (e) => { if (held !== null && $(lane).hasPointerCapture(e.pointerId)) go(e); };
+    $(lane).onpointerup = $(lane).onpointercancel = () => {
+      if (held === null) return;
+      clearInterval(edge); song.currentTime = held; held = null; mark();
+      if (resume) { song.preservesPitch = true; song.playbackRate = speed(); song.play().catch(() => {}); }
+    };
+    $(dot).onkeydown = (e) => {
+      const by = steps[e.key]; if (!by || !S.y) return;
+      e.preventDefault(); if (S.phase || !audio.paused) { stop(); render(); status('Ready'); }
+      const a = lane === 'seek' ? 0 : S.from, t = Math.max(a, Math.min((lane === 'seek' ? total() : S.from + S.len) - 0.05, song.currentTime + by)); reach(t); song.currentTime = t; mark(true);
+    };
+  }
+  slider('seek', 'dot', (e) => Math.min(total() - 0.05, seconds(e)), { ArrowLeft: -2, ArrowDown: -2, ArrowRight: 2, ArrowUp: 2, PageDown: -30, PageUp: 30 });
+  slider('glane', 'gdot', (e) => { const r = $('glane').getBoundingClientRect(); return S.from + Math.max(0, Math.min(S.len - 0.05, (e.clientX - r.left) / r.width * S.len)); }, { ArrowLeft: -0.2, ArrowDown: -0.2, ArrowRight: 0.2, ArrowUp: 0.2 });
+  // The green handles settle on the nearest swara.
+  for (const id of ['b0', 'b1']) {
+    let finger = null, edge = 0;
+    const settle = () => {
+      const r = $('wide').getBoundingClientRect(), t = (finger.clientX - r.left) / r.width * S.len / DT, near = (list, at) => list.reduce((p, q) => (Math.abs(at(q) - t) < Math.abs(at(p) - t) ? q : p));
+      if (id === 'b0') S.a = near(swaras().filter((i) => i <= S.b), (i) => S.segs[i].start); else S.b = near(swaras().filter((i) => i >= S.a), (i) => S.segs[i].end);
+      drawBox();
+    };
+    $(id).onpointerdown = (e) => {
+      if (e.button) return; e.preventDefault(); if (S.phase || !audio.paused) { stop(); render(); status('Ready'); }
+      finger = e; $(id).setPointerCapture(e.pointerId);
+      edge = setInterval(() => { const s = $('scroll'), r = s.getBoundingClientRect(), by = finger.clientX > r.right - 24 ? 6 : finger.clientX < r.left + 24 ? -6 : 0; if (by && finger.type === 'pointermove') { s.scrollLeft += by; settle(); } }, 16);
+    };
+    $(id).onpointermove = (e) => { if (!finger) return; finger = e; settle(); };
+    $(id).onpointerup = $(id).onpointercancel = () => { if (!finger) return; finger = null; clearInterval(edge); choose(S.a, S.b); };
+    $(id).onkeydown = (e) => {
+      const by = { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1 }[e.key]; if (!by) return;
+      e.preventDefault(); const all = swaras(), to = all[all.indexOf(id === 'b0' ? S.a : S.b) + by]; if (to === undefined || (id === 'b0' ? to > S.b : to < S.a)) return;
+      choose(id === 'b0' ? to : S.a, id === 'b1' ? to : S.b);
+    };
+  }
   songButton(false);
   $('song').onclick = async () => {
-    if (!song.paused) { song.pause(); return; }
-    if (S.phase) { stop(); render(); status('Ready'); } else stop();
-    song.preservesPitch = true; song.playbackRate = speed();
-    showFlow(true); status(S.name === 'Sample' ? 'Sample' : 'Whole song');
+    if (!song.paused) { song.pause(); status('Ready'); return; }
+    stop(); render(); song.preservesPitch = true; song.playbackRate = speed(); status('Playing');
     try { await song.play(); } catch (e) { if (e.name !== 'AbortError') status('Sound could not play.'); }
   };
-  // Tap a moving swara to practise from there.
-  $('flow').onclick = (e) => {
-    const r = $('flow').getBoundingClientRect(), t = flow.a + (e.clientX - r.left) / r.width * flow.shown, s = (flow.segs || []).findLast((x) => x.start <= t);
-    if (!s) return;
-    song.pause();
-    const len = Math.min(S.len, 10), from = Math.max(0, Math.min(S.y.length / RATE - len, s.start - 0.1)); stop(); S.from = from; S.len = len; song.currentTime = from; useWindow(true);
-  };
-  $('back').onclick = () => turn(-1); $('next').onclick = () => turn(1);
   const ro = new ResizeObserver(() => render()); ro.observe($('scroll'));
 
   // ---- Start ----
@@ -635,7 +628,7 @@
       const r = await fetch('sample.mp3');
       if (r.ok) { const before = S.y; await open(await r.blob(), 'Sample', o || { from: 0, len: 10, sa: 156.5, mySa: saved().mySa || 156.5 }); if (S.y !== before) return; }
     } catch (e) {}
-    S.y = sample(); loadSong(wav(S.y, RATE)); S.name = 'Sample'; $('name').textContent = 'Sample'; peaks = null; S.from = 0; S.len = S.y.length / RATE; S.sa = S.mySa = 146.8; useWindow(true);
+    S.y = sample(); loadSong(wav(S.y, RATE)); S.name = 'Sample'; $('name').textContent = 'Sample'; peaks = null; S.from = 0; S.len = S.y.length / RATE; S.sa = S.mySa = 146.8; song.currentTime = 0; useWindow(true);
   }
   // Phones keep an old copy of the page open. When the app comes back to the front, move to the newest version.
   const VERSION = /v=(\w+)/, mineIs = VERSION.exec(document.querySelector('script[src^="app.js"]').src)?.[1];
