@@ -86,7 +86,8 @@
   };
   function drawOver() {
     if ($('clip').hidden) return;
-    const [g, w, h] = fit($('over')), dur = S.y.length / RATE;
+    const [g, w, h] = fit($('over')); if (!w) return;
+    const dur = S.y.length / RATE;
     if (!peaks || peaks.length !== w) { const st = S.y.length / w; peaks = Array.from({ length: w }, (_, x) => { let m = 0; for (let i = Math.floor(x * st); i < (x + 1) * st; i += 16) m = Math.max(m, Math.abs(S.y[i] || 0)); return m; }); }
     const top = Math.max(...peaks) || 1;
     g.fillStyle = '#83405a'; g.fillRect(S.from / dur * w, 0, Math.max(3, S.len / dur * w), h);
@@ -147,13 +148,30 @@
       return b;
     }));
     if (keep !== undefined) box.children[keep]?.focus({ preventScroll: true });
-    $('setSa').hidden = !(S.segs.length > 1 && S.a === S.b);
+    const part = S.segs.length && (S.a > 0 || S.b < S.segs.length - 1), first = part ? pretty(S.segs[S.a].name) : '', last = part ? pretty(S.segs[S.b].name) : '';
+    $('all').hidden = !part; $('all').textContent = (S.a === S.b ? first : first + ' to ' + last) + '  ✕'; $('all').setAttribute('aria-label', 'Back to the whole phrase');
+    $('setSa').hidden = !(part && S.a === S.b); $('setSa').textContent = first + ' is Sa';
     $('hearMe').disabled = !S.take; $('go').disabled = $('hearT').disabled = !S.segs.length;
-    const list = S.take ? S.take.results.map((r, i) => ({ r, i })).filter((x) => x.r) : [], ok = list.filter((x) => !x.r.issues.length).length;
-    $('score').textContent = list.length ? ok + ' of ' + list.length : '';
-    $('notes').replaceChildren(...(S.take && !S.take.same ? [li('Quite different from this phrase.')] : []), ...list.filter((x) => x.r.issues.length).map(({ r, i }) => li(pretty(S.segs[i].name + ': ' + r.issues.map((x) => x[1]).join(', ')))));
+    const list = S.take ? S.take.results.map((r, i) => ({ r, i })).filter((x) => x.r) : [], bad = list.filter((x) => x.r.issues.length);
+    $('hint').hidden = !!list.length;
+    $('score').textContent = !list.length ? '' : S.take.same ? list.length - bad.length + ' of ' + list.length + ' right' : 'Very different. Check My Sa.';
+    const shown = S.allNotes ? bad : bad.slice(0, 4);
+    $('notes').replaceChildren(...shown.map(({ r, i }) => note(i, r)));
+    $('more').hidden = shown.length === bad.length; $('more').textContent = 'Show all ' + bad.length;
   }
-  const li = (t) => { const e = document.createElement('li'); e.textContent = t; return e; };
+  // One mistake per row: the swara, what happened, and a tap to practise it.
+  function note(i, r) {
+    const el = (t, text) => { const e = document.createElement(t); if (text) e.textContent = text; return e; };
+    const row = el('li'), b = el('button'), text = el('span');
+    const lines = r.issues.flatMap((x) => x[1].split('; '));
+    text.append(...lines.slice(0, 2).map((t) => el('span', pretty(t[0].toUpperCase() + t.slice(1)))));
+    if (lines.length > 2) text.append(el('span', '+' + (lines.length - 2) + ' more'));
+    b.append(el('b', pretty(S.segs[i].name)), text, el('span', '›'));
+    b.onclick = () => { if (S.phase) { stop(); status('Ready'); } S.a = S.b = i; render(); show(i); };
+    row.append(b);
+    return row;
+  }
+  const show = (i) => { const [t0, t1] = span(), s = $('scroll'); s.scrollLeft = (S.segs[i].start * DT - t0) / (t1 - t0) * $('wide').clientWidth - s.clientWidth / 3; scrollTo({ top: 0, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); };
   // Tap one swara, then another, to choose everything between them.
   function pick(i) {
     if (S.phase) stop();
@@ -298,7 +316,7 @@
         for (let f = x.span[0]; f < x.span[1]; f++) { const w = r.warp[f - r.studentStart]; pts.push(isNaN(st.f0[f]) || w === undefined ? null : [(r.teacherStart + w) * DT, r.cents[f]]); }
         lines.push({ ok: !x.issues.length, pts });
       });
-      S.take = { results: all, lines, a: S.a, b: S.b, same: r.samePhrase };
+      S.allNotes = false; S.take = { results: all, lines, a: S.a, b: S.b, same: r.samePhrase };
       return r.results.every((x) => !x.issues.length);
     } catch (e) {
       S.segs.forEach((_, i) => { if (i >= S.a && i <= S.b) all[i] = { issues: [['unclear', 'not clear enough to judge']] }; });
@@ -314,7 +332,14 @@
   // Play the part of the last try that belongs to the chosen swaras.
   $('hearMe').onclick = () => { const s = S.take.results.slice(S.a, S.b + 1).filter((r) => r?.span).map((r) => r.span); if (s.length) hear(mine, s[0][0] * DT, s[s.length - 1][1] * DT, 1); };
   $('all').onclick = () => { if (S.phase) stop(); S.a = 0; S.b = S.segs.length - 1; render(); };
-  for (const id of ['loop', 'along']) $(id).onclick = () => { const b = $(id), on = b.getAttribute('aria-pressed') !== 'true'; b.setAttribute('aria-pressed', on); if (id === 'along') { if (S.phase) { stop(); render(); } status(on ? 'Use headphones' : 'Ready'); } };
+  $('more').onclick = () => { S.allNotes = true; render(); };
+  $('loop').onclick = () => { const on = !looping(); $('loop').setAttribute('aria-pressed', on); $('loop').textContent = on ? 'On' : 'Off'; };
+  const mode = (on) => { if (S.phase) { stop(); render(); } $('along').setAttribute('aria-pressed', on); $('turns').setAttribute('aria-pressed', !on); status(on ? 'Use headphones' : 'Ready'); };
+  $('along').onclick = () => mode(true); $('turns').onclick = () => mode(false);
+  const sheet = $('sheet');
+  $('gear').onclick = () => { if (S.phase) { stop(); status('Ready'); } sheet.showModal(); render(); };
+  $('close').onclick = () => sheet.close();
+  sheet.onclick = (e) => { if (e.target === sheet) sheet.close(); };
   $('file').onchange = async (e) => { const f = e.target.files[0]; if (!f) return; await open(f, f.name); store('readwrite', (s) => s.put(f, 'clip')); e.target.value = ''; };
   const moved = () => { stop(); S.from = +$('from').value || 0; S.len = +$('len').value || 12; useWindow(true); };
   $('from').onchange = moved; $('len').onchange = moved;
@@ -323,7 +348,7 @@
   $('setSa').onclick = () => { const c = S.segs[S.a].m.centre; let hz = S.sa * 2 ** (c / 1200); while (hz > 260) hz /= 2; while (hz < 90) hz *= 2; setSa(hz); };
   $('mySa').onchange = () => { const v = +$('mySa').value; if (v >= 50 && v <= 600) { S.mySa = v; S.mySaSet = true; save(); } };
   $('findSa').onclick = async () => {
-    stop(); const run = S.run; S.phase = 'wait'; $('go').textContent = 'Stop'; status('Pluck your Sa');
+    sheet.close(); stop(); const run = S.run; S.phase = 'wait'; $('go').textContent = 'Stop'; status('Pluck your Sa');
     try {
       await getMic(); if (run !== S.run) return; listen();
       const f = []; let done = 0;

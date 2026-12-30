@@ -11,8 +11,8 @@ async function run(name, { mic, along = false, loop = false, size, wantStatus, w
   await p.goto(`http://localhost:${server.address().port}/`);
   await p.setInputFiles('#file', `${dir}/teacher.wav`);
   await p.waitForFunction(() => document.getElementById('name').textContent === 'teacher.wav' && document.getElementById('status').textContent === 'Ready');
-  await p.fill('#sa', '146.8'); await p.press('#sa', 'Tab'); await p.fill('#mySa', '146.8'); await p.press('#mySa', 'Tab');
-  if (!loop) await p.click('#loop');
+  await p.click('#gear'); await p.fill('#sa', '146.8'); await p.press('#sa', 'Tab'); await p.fill('#mySa', '146.8'); await p.press('#mySa', 'Tab');
+  if (!loop) await p.click('#loop'); if (shots && size) await p.screenshot({ path: `${shots}/live_${name}_settings.png` }); await p.click('#close');
   if (along) await p.click('#along');
   await p.click('#go');
   let live = 0;
@@ -20,7 +20,7 @@ async function run(name, { mic, along = false, loop = false, size, wantStatus, w
   // How much of the live curve is drawn as different (orange)?
   const orange = mic ? await p.evaluate(() => { const c = document.getElementById('chart'), d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let o = 0, b = 0; for (let i = 0; i < d.length; i += 4) { if (d[i] === 255 && d[i + 1] === 165) o++; if (d[i] === 125 && d[i + 1] === 220) b++; } return o / (o + b); }) : 0;
   await p.waitForFunction(() => document.getElementById('go').textContent === 'Start', null, { timeout: 45000 });
-  const status = await p.textContent('#status'), notes = await p.$$eval('#notes li', (x) => x.map((e) => e.textContent)), names = await p.$$eval('#names button', (x) => x.map((e) => e.textContent)), wide = await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
+  const status = await p.textContent('#status'), notes = await p.$$eval('#notes li', (x) => x.map((e) => [...e.querySelectorAll('b, span span')].map((y) => y.textContent).join(': '))), names = await p.$$eval('#names button', (x) => x.map((e) => e.textContent)), wide = await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
   if (shots) await p.screenshot({ path: `${shots}/live_${name}.png` });
   let extra = after ? await after(p) : '';
   await b.close();
@@ -37,7 +37,7 @@ async function run(name, { mic, along = false, loop = false, size, wantStatus, w
   };
   const all = await Promise.all([
     run('good', { wantOrange: false, mic: 'repeat_good', wantStatus: /^Matched, try 1/, wantNotes: [], after: both }),
-    run('mistakes', { wantOrange: true, mic: 'repeat_bad', wantStatus: /^Try 1/, wantNotes: ['D2: pull 2 reached N2, not Ṡ'], after: both }),
+    run('mistakes', { size: { width: 390, height: 844 }, wantOrange: true, mic: 'repeat_bad', wantStatus: /^Try 1/, wantNotes: ['D2: Pull 2 reached N2, not Ṡ'], after: both }),
     run('along', { mic: 'along_late', along: true, wantStatus: /^Matched, try 1/, wantNotes: [] }),
     run('loop', { mic: 'loop', loop: true, wantStatus: /^Matched, try 2/, wantNotes: [], size: { width: 390, height: 844 } })
   ]);
