@@ -1,4 +1,4 @@
-# Veena coach
+# Kriti Practice
 
 Compares a student's recording of a phrase with the teacher's and says which swaras or gamakas differ.
 
