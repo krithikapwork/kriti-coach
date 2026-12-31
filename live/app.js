@@ -72,7 +72,7 @@
     const key = [from.toFixed(3), len.toFixed(3), S.sa].join(' ');
     if (cache?.key === key) return cache.done;
     if (!worker) {
-      const code = 'importScripts(' + JSON.stringify(document.querySelector('script[src^="engine.js"]').src) + ');onmessage=(e)=>{const{id,y,sa}=e.data;try{const teacher=Veena.track(y);postMessage({id,teacher,segs:Veena.markTalam(Veena.segment(teacher,sa)),cents:Veena.filled(teacher,sa)})}catch(x){postMessage({id,error:x.message})}}';
+      const code = 'importScripts(' + JSON.stringify(document.querySelector('script[src^="engine.js"]').src) + ');onmessage=(e)=>{const{id,y,sa}=e.data;try{const teacher=Veena.track(y);postMessage({id,teacher,segs:Veena.markTalam(Veena.segment(teacher,sa),teacher),cents:Veena.filled(teacher,sa)})}catch(x){postMessage({id,error:x.message})}}';
       worker = new Worker(URL.createObjectURL(new Blob([code], { type: 'text/javascript' })));
       worker.onmessage = (e) => { jobs.get(e.data.id)(e.data); jobs.delete(e.data.id); };
     }
@@ -119,7 +119,7 @@
     save(); render(); mark(true); findDot();
   }
   function label() {
-    S.segs = V.markTalam(V.segment(S.teacher, S.sa)); S.cents = V.filled(S.teacher, S.sa); S.a = 0; S.b = S.segs.length - 1; S.sel = false;
+    S.segs = V.markTalam(V.segment(S.teacher, S.sa), S.teacher); S.cents = V.filled(S.teacher, S.sa); S.a = 0; S.b = S.segs.length - 1; S.sel = false;
     height.lo = null; $('sa').value = S.sa.toFixed(1); $('mySa').value = S.mySa.toFixed(1);
   }
   async function open(blob, name, old) {
@@ -171,7 +171,7 @@
     const t = spot(), dur = total(), at = Math.max(0, Math.min(S.len, t - S.from)), s = $('scroll'), W = $('wide').clientWidth;
     $('now').style.left = $('dot').style.left = t / dur * 100 + '%'; $('line').style.left = $('gdot').style.left = at / S.len * 100 + '%';
     const px = at / S.len * W; $('gdot').style.setProperty('--e', Math.max(0, 12 - px) - Math.max(0, 12 - (W - px)) + 'px');      // the dot stays whole at either end
-    $('time').textContent = clock(t);
+    $('time').textContent = clock(t) + ' / ' + clock(dur); { const full = $('strip').clientWidth, x = t / dur * full, wide = 96; $('time').style.left = (x + 16 + wide > full + 14 ? x - 16 - wide : x + 16) + 'px'; $('time').style.textAlign = x + 16 + wide > full + 14 ? 'right' : 'left'; }
     [['dot', t, 0, dur], ['gdot', t, S.from, S.from + S.len]].forEach(([id, v, a, b]) => { const e = $(id); e.setAttribute('aria-valuemin', a.toFixed(1)); e.setAttribute('aria-valuemax', b.toFixed(1)); e.setAttribute('aria-valuenow', v.toFixed(1)); e.setAttribute('aria-valuetext', clock(v)); });
     if (into && held === null && (S.playing || S.phase)) { const r = $('reel'), x = t / dur * $('strip').clientWidth + 14 - r.scrollLeft; if (x > r.clientWidth - 24 && x < r.clientWidth) r.scrollLeft += x - 40; }      // turn the page as the song plays on, unless the track was scrolled away
     if (into) { const x = at / S.len * W - s.scrollLeft; if (S.head !== null || !song.paused || x < 20 || x > s.clientWidth - 20) s.scrollLeft = at / S.len * W - s.clientWidth * 0.4; }
@@ -195,15 +195,27 @@
     }
   };
   const height = { lo: null, hi: null, again: 0 };
+  // How low and how high the graph goes: where the tune is, and every note near enough to belong to it. Slips far away do not count.
+  const band = (level, inside) => {
+    if (band.of !== S.segs || band.talam !== S.noTalam) {
+      const p = []; for (const s of level) for (let i = s.start; i < s.end; i++) if (!isNaN(S.teacher.f0[i])) p.push(S.cents[i]);
+      const r = V.mainRange(p), low = Math.min(...inside), high = Math.max(...inside); band.of = S.segs; band.talam = S.noTalam; band.is = [low - 200, high + 200];
+      if (r && S.noTalam) {
+        let [a, b] = r; for (const s of level) if ((s.end - s.start) * DT > 0.15) for (const c of [s.m.centre, ...s.m.pulls]) { if (c < r[0] && c > r[0] - 1400) a = Math.min(a, c); if (c > r[1] && c < r[1] + 1400) b = Math.max(b, c); }
+        const gap = Math.max(0, 700 - (b - a)) / 2 + 100; band.is = [a - gap, b + gap];
+      }
+    }
+    return band.is;
+  };
   function drawChart() {
     const cv = $('chart'), [g, w, h] = fit(cv);
     if (!S.segs.length || !w) return;
     const [t0, t1] = span(), full = $('wide').clientWidth, left = $('scroll').scrollLeft, X = (t) => (t - t0) / (t1 - t0) * full - left;
     const seen = S.segs.filter((s) => !off(s)), level = seen.filter((s) => !s.far), inside = (level.length ? level : S.segs).flatMap((s) => [s.m.centre, ...s.m.pulls]);   // not brief tracking slips
-    let lo = inside.reduce((a, b) => Math.min(a, b)) - 200, hi = inside.reduce((a, b) => Math.max(a, b)) + 200;
+    const [low, high] = band(level, inside); let lo = low, hi = high;
     if (S.zoom > 1) {
       const a = (t0 + left / full * (t1 - t0)) / DT, b = a + w / full * (t1 - t0) / DT, near = [];
-      for (const s of level) for (let i = Math.max(s.start, Math.floor(a)); i < Math.min(s.end, b); i++) if (!isNaN(S.teacher.f0[i])) near.push(S.cents[i]);
+      for (const s of level) for (let i = Math.max(s.start, Math.floor(a)); i < Math.min(s.end, b); i++) if (!isNaN(S.teacher.f0[i]) && S.cents[i] >= low && S.cents[i] <= high) near.push(S.cents[i]);
       [lo, hi] = room(near) || [height.lo ?? lo, height.hi ?? hi];
     }
     if (height.lo === null) { height.lo = lo; height.hi = hi; }
@@ -213,7 +225,7 @@
     const Y = (c) => Math.max(3, Math.min(h - 3, (hi - c) / (hi - lo) * h));
     // One guide line for each swara the teacher holds or reaches.
     const used = new Set((level.length ? level : S.segs).flatMap((s) => [s.m.centre, ...s.m.pulls]).map((c) => Math.round(c / 100) * 100));
-    const guides = S.zoom > 1 ? steps(lo, hi) : [...used].sort((a, b) => b - a);
+    const guides = S.zoom > 1 ? steps(lo, hi) : [...used].filter((c) => c > lo && c < hi).sort((a, b) => b - a);
     lines(g, w, guides, used, Y); g.strokeStyle = '#5b2738';
     for (const s of seen) { const x = X(s.start * DT); g.beginPath(); g.moveTo(x, 0); g.lineTo(x, h); g.stroke(); }
     const line = (pts, color, width, dash = []) => {
@@ -232,6 +244,9 @@
       line(S.live.map((p, i) => (near(i, false) ? p : null)), '#ffa53d', 4, [9, 7]);
       line(S.live.map((p, i) => (near(i, true) ? p : null)), '#7ddcff', 4);
     }
+    // A small arrow where a swara is below or above what is shown.
+    g.fillStyle = '#c59aa8';
+    for (const s of seen) { const c = s.m.centre, x = X((s.start + s.end) / 2 * DT); if (c >= lo && c <= hi || x < -9 || x > w + 9) continue; const y = c < lo ? h - 3 : 3, d = c < lo ? -8 : 8; g.beginPath(); g.moveTo(x, y); g.lineTo(x - 6, y + d); g.lineTo(x + 6, y + d); g.fill(); }
     names(g, guides, used, Y);
   }
   // The last try, except while a new one is running.

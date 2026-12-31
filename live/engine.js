@@ -52,21 +52,36 @@
     return out;
   }
 
-  // The talam strings give a steady low or high Sa far from the tune on both sides. Marks those swaras with `talam`.
-  function markTalam(segs) {
-    const isSa = (s) => { const c = s.m.centre, o = Math.round(c / 1200) * 1200; return Math.abs(c - o) <= 60 && !s.m.pulls.length ? o : null; };
-    const sa = segs.map(isSa);
+  // How loud the overtones are that only a single string has, against the ones a chord also has, in dB.
+  // The talam strings sound S, P and high S together. That is read as one very low S, but its 1st, 5th, 7th and 11th overtones are missing.
+  function oneString(y, from, to, f) {
+    const n = Math.min(to - from, 8000); if (n < 1600) return 0;
+    const at = (h) => { let best = 0; for (const d of [-12, 0, 12]) { const w = 2 * Math.PI * f * h * 2 ** (d / 1200) / SR; let re = 0, im = 0; for (let i = 0; i < n; i++) { const v = (y[from + i] || 0) * (0.5 - 0.5 * Math.cos(2 * Math.PI * i / n)); re += v * Math.cos(w * i); im += v * Math.sin(w * i); } best = Math.max(best, Math.hypot(re, im)); } return best; };
+    return 20 * Math.log10((Math.hypot(...[1, 5, 7, 11].map(at)) + 1e-9) / (Math.hypot(...[2, 3, 4, 6, 8, 9].map(at)) + 1e-9));
+  }
+  // Mark the strums of the talam strings, and slips in the tracking. A low S that is played in the tune is left alone.
+  function markTalam(segs, teacher) {
     segs.forEach((s, i) => {
-      s.talam = false;
+      const by = [segs[i - 1], segs[i + 1]].filter(Boolean).map((n) => n.m.centre - s.m.centre), c = s.m.centre;
       // More than an octave from both neighbours, or nearly that and very short: a slip in the tracking. It should not set the height of the graph.
-      const by = [segs[i - 1], segs[i + 1]].filter(Boolean).map((n) => n.m.centre - s.m.centre);
       s.far = by.length === 2 && by.every((d) => Math.abs(d) > (s.end - s.start < 25 ? 900 : 1300) && Math.sign(d) === Math.sign(by[0]));
-      if (sa[i] === null) return;
-      const next = (d) => { let k = i + d; while (segs[k] && sa[k] !== null) k += d; return segs[k]; };
-      const sides = [next(-1), next(1)].filter(Boolean).map((n) => n.m.centre - s.m.centre);
-      s.talam = sides.length > 0 && sides.every((d) => Math.abs(d) >= 650 && Math.sign(d) === Math.sign(sides[0]));
+      const hz = median(Array.from(teacher.f0.slice(s.start, s.end)).filter((v) => !isNaN(v)));
+      s.talam = hz < 135 && (oneString(teacher.y, s.start * HOP + 320, s.end * HOP, hz) < -19
+        || (s.end - s.start < 0.25 / DT && Math.abs(c + 1200) <= 60 && by.length === 2 && !s.m.pulls.length && by.every((d) => d >= 900)));      // too short to tell by its sound: a very low S far below both neighbours
     });
     return segs;
+  }
+
+  // The range where the tune really is: the narrowest one that holds most of the sounding time, widened to whatever lies close to it.
+  // Strums of the talam strings and slips in the tracking fall outside, whatever the Sa is set to.
+  function mainRange(cents) {
+    const p = Float32Array.from(cents).sort(), n = p.length; if (!n) return null;
+    const take = Math.max(1, Math.ceil(n * 0.85)); let k = 0;
+    for (let i = 0; i + take <= n; i++) if (p[i + take - 1] - p[i] < p[k + take - 1] - p[k]) k = i;
+    let a = k, b = k + take - 1;
+    while (a > 0 && p[a] - p[a - 1] < 250) a--;
+    while (b < n - 1 && p[b + 1] - p[b] < 250) b++;
+    return [p[a], p[b]];
   }
 
   // YIN difference function around one moment. Returns possible pitches as {f, d}; a small d is a clear pitch.
@@ -184,7 +199,7 @@
       }
       if (r.length >= 4 && median(fs) >= 90 && median(r) < CFG.oddDb) for (let i = a; i < b; i++) f0[i] *= 2;
     });
-    return { f0, db, plucks, n };
+    return { f0, db, plucks, n, y };
   }
 
   // Pitch in cents from Sa, with gaps filled from the neighbouring pitch.
@@ -441,5 +456,5 @@
     return low * 2 ** ((((pc - base) % 1200 + 1200) % 1200) / 1200);
   }
 
-  root.Veena = { SR, HOP, DT, CFG, track, pitchNow, filled, segment, compare, suggestSa, speakerShare, markTalam, swaraName, median, activeRange };
+  root.Veena = { SR, HOP, DT, CFG, track, pitchNow, filled, segment, compare, suggestSa, speakerShare, oneString, markTalam, mainRange, swaraName, median, activeRange };
 })(typeof window === 'undefined' ? globalThis : window);
