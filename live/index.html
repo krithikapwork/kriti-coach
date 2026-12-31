@@ -33,7 +33,6 @@ h1{margin:0;font-size:24px;line-height:1.1;font-weight:600}
 .panel .top{gap:8px;flex-wrap:wrap;justify-content:flex-end}
 .top{display:flex;align-items:center;gap:10px;min-height:44px}
 #status{font-size:18px;font-weight:600;margin-right:auto}
-#pick{border:1.5px solid #8fe3a0;color:#8fe3a0;border-radius:22px;padding:0 14px;font-weight:600;white-space:nowrap}
 #view{position:relative;margin-top:6px;touch-action:pan-x pan-y}
 .stale>*{opacity:.3}
 #line{position:absolute;top:0;bottom:26px;width:2px;margin-left:-1px;background:#fff;z-index:3;pointer-events:none}
@@ -49,9 +48,13 @@ h1{margin:0;font-size:24px;line-height:1.1;font-weight:600}
 #wide{position:relative}
 #chart{display:block;position:sticky;left:0;width:100%;height:clamp(210px,34dvh,340px);cursor:pointer}
 #names{position:relative;height:54px}
-#names button{position:absolute;top:0;height:52px;min-height:0;padding:4px 0;border-top:4px solid #5b2738;overflow:hidden;line-height:1.15;font-size:19px;font-weight:600;display:flex;flex-direction:column;align-items:center}
-#names .ok{border-top-color:#7ddcff}#names .bad{border-top:4px dashed #ffa53d}
+#names button{position:absolute;top:4px;height:46px;min-height:0;padding:2px 0 0;border:1.5px solid #5f9c70;border-radius:9px;background:#8fe3a01a;overflow:hidden;line-height:1.15;font-size:19px;font-weight:600;display:flex;flex-direction:column;align-items:center;justify-content:center}
+#names .ok{border-color:#7ddcff}#names .bad{border:2px dashed #ffa53d}
 #names .now{color:#ffb866}
+#names .in{background:#8fe3a0;color:#123d1c}#names .in small{color:#123d1c}
+#clear{position:absolute;top:0;width:44px;height:44px;min-height:0;z-index:5;display:grid;place-items:center}
+#clear::before{content:"";position:absolute;left:9px;top:3px;width:26px;height:26px;border-radius:13px;background:#8fe3a0}
+#clear svg{position:relative;top:-6px}
 #names small{font-size:13px;font-weight:400;color:#ffc078;white-space:nowrap}
 #result{flex:1;padding:16px 4px 20px}
 #hint{color:#f0cdd6;margin:0}
@@ -85,28 +88,26 @@ input[type=number],select{width:88px;min-height:44px;border-radius:10px;border:1
 select{width:auto}
 .track{margin-top:12px}
 .row{display:flex;align-items:flex-start;gap:4px}
-.bar{flex:1}
-#seek{position:relative;height:34px;margin:0 14px;touch-action:none;cursor:pointer}
+.bar{flex:1;overflow-x:auto;overflow-y:hidden;scrollbar-width:none}.bar::-webkit-scrollbar{display:none}
+#seek{position:relative;height:34px;margin:0 14px;cursor:pointer}
 #dot{position:absolute;top:0;width:44px;height:34px;min-height:0;margin-left:-22px;touch-action:none;cursor:grab}
 #dot::before{content:"";position:absolute;left:21px;top:0;width:2px;height:10px;background:#fff}
 #dot::after{content:"";position:absolute;left:12px;top:8px;width:20px;height:20px;border-radius:10px;background:#fff}
-#song{background:#64203a}
 #now{position:absolute;top:0;bottom:0;width:2px;margin-left:-1px;background:#fff;pointer-events:none}
-#strip{position:relative;margin:0 14px;touch-action:pan-y;cursor:pointer}
+#strip{position:relative;margin:0 14px;cursor:pointer}
 #song-list{list-style:none;margin:8px 0 0;padding:0}
 #song-list li{display:flex;border-top:1px solid #53213a}
 #song-list button{flex:1;text-align:left;min-height:56px;overflow-wrap:anywhere}
 #song-list [aria-current]{color:#ffb866;font-weight:600}
 #song-list .x{flex:none;min-width:48px;padding:0 10px;text-align:center;color:#f0cdd6}
-#over{display:block;width:100%;height:52px;border-radius:8px;background:#2b0715}
+#over{display:block;position:sticky;left:0;height:52px;border-radius:8px;background:#2b0715}
 #sel{position:absolute;top:0;bottom:0;border:solid #ffa53d;border-width:3px 0;cursor:grab;touch-action:none}
 .grip{position:absolute;top:0;width:30px;height:52px;min-height:0;touch-action:none;cursor:ew-resize}
 .grip::before{content:"";position:absolute;top:0;bottom:0;width:14px;background:#ffa53d}
 .grip::after{content:"";position:absolute;top:18px;height:16px;width:2px;background:#2b0715}
 #g0{transform:translateX(-100%)}#g0::before{right:0;border-radius:7px 0 0 7px}#g0::after{right:6px}
 #g1::before{left:0;border-radius:0 7px 7px 0}#g1::after{left:6px}
-#player{width:48px;flex:none;text-align:center}
-#time{font-variant-numeric:tabular-nums;color:#f0cdd6;font-size:16px;display:block;margin-top:6px}
+#time{font-variant-numeric:tabular-nums;color:#f0cdd6;margin-right:4px}
 #wedge{display:block;width:100%;height:24px;margin-top:4px}
 #loop{gap:6px;padding:0 13px}
 </style>
@@ -119,16 +120,16 @@ select{width:auto}
     <button class="icon" id="gear" aria-label="Settings"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.6"/><circle cx="8" cy="17" r="2.6"/></svg></button>
   </header>
   <div class="track">
-    <div class="row"><div id="player"><button class="icon" id="song" aria-label="Play the song from here"></button><span id="time"></span></div><div class="bar"><div id="strip"><canvas id="over" aria-hidden="true"></canvas><div id="sel"></div>
-      <button class="grip" id="g0" role="slider" aria-label="Start of the portion"></button><button class="grip" id="g1" role="slider" aria-label="End of the portion"></button><i id="now"></i></div><div id="seek"><button id="dot" role="slider" aria-label="Place in the song"></button></div></div></div>
+    <div class="row"><div class="bar" id="reel"><div id="reel-in"><div id="strip"><canvas id="over" aria-hidden="true"></canvas><div id="sel"></div>
+      <button class="grip" id="g0" role="slider" aria-label="Start of the portion"></button><button class="grip" id="g1" role="slider" aria-label="End of the portion"></button><i id="now"></i></div><div id="seek"><button id="dot" role="slider" aria-label="Place in the song"></button></div></div></div></div>
     <svg id="wedge" aria-hidden="true"></svg>
   </div>
   <div class="panel">
-    <div class="top"><div id="status" role="status"></div><button class="pill" id="loop" aria-pressed="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 2.5l3.5 3.5L17 9.500M3.5 11V9.500A3.5 3.5 0 0 1 7 6h13M7 21.5 3.5 18 7 14.500M20.5 13v1.500A3.5 3.5 0 0 1 17 18H4"/></svg>Loop</button><button id="pick">Select</button></div>
-    <div id="view"><div id="scroll"><div id="wide"><canvas id="chart" role="img" aria-label="Pitch of the teacher and of your playing"></canvas><div id="names"></div><i class="dim" id="dim0" hidden></i><i class="dim" id="dim1" hidden></i><i id="box" hidden></i><i id="line"></i><div id="glane"><button id="gdot" role="slider" aria-label="Place in the yellow part"></button></div><button class="knob" id="b0" role="slider" aria-label="Start of the selection" hidden></button><button class="knob" id="b1" role="slider" aria-label="End of the selection" hidden></button></div></div></div>
+    <div class="top"><div id="status" role="status"></div><span id="time"></span><button class="pill" id="loop" aria-pressed="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 2.5l3.5 3.5L17 9.500M3.5 11V9.500A3.5 3.5 0 0 1 7 6h13M7 21.5 3.5 18 7 14.500M20.5 13v1.500A3.5 3.5 0 0 1 17 18H4"/></svg>Loop</button></div>
+    <div id="view"><div id="scroll"><div id="wide"><canvas id="chart" role="img" aria-label="Pitch of the teacher and of your playing"></canvas><div id="names"></div><i class="dim" id="dim0" hidden></i><i class="dim" id="dim1" hidden></i><i id="box" hidden></i><i id="line"></i><button id="clear" aria-label="Clear the selection" hidden><svg width="14" height="14" viewBox="0 0 14 14" stroke="#123d1c" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M2 2l10 10M12 2 2 12"/></svg></button><div id="glane"><button id="gdot" role="slider" aria-label="Place in the yellow part"></button></div><button class="knob" id="b0" role="slider" aria-label="Start of the selection" hidden></button><button class="knob" id="b1" role="slider" aria-label="End of the selection" hidden></button></div></div></div>
   </div>
   <div id="result">
-    <p id="hint">Tap Select to practise a smaller part. Pinch the graph to zoom in.</p>
+    <p id="hint">Tap a green swara to practise only that. Drag its handles to add more.</p>
     <div id="score"></div>
     <ul id="notes"></ul>
     <button id="more" hidden></button>
@@ -139,7 +140,7 @@ select{width:auto}
       <div class="mode step" role="group" aria-label="Speed"><button id="slower" aria-label="Slower">−</button><output id="rate">100%</output><button id="faster" aria-label="Faster" disabled>+</button></div>
     </div>
     <div class="play">
-      <button class="side" id="hearT"><svg width="26" height="26" viewBox="0 0 24 24" fill="#e3a9b8" aria-hidden="true"><path d="M7 4.5v15l12-7.5z"/></svg>Teacher</button>
+      <button class="side" id="hearT"><svg width="26" height="26" viewBox="0 0 24 24" fill="#e3a9b8" aria-hidden="true"><path d="M7 4.5v15l12-7.5z"/></svg>Play</button>
       <button id="go">Start</button>
       <button class="side" id="hearMe" disabled><svg width="26" height="26" viewBox="0 0 24 24" fill="#7ddcff" aria-hidden="true"><path d="M7 4.5v15l12-7.5z"/></svg>Me</button>
     </div>
@@ -157,7 +158,7 @@ select{width:auto}
   <div class="top"><h2 id="songs-title">My songs</h2><button class="pill" id="songs-close">Close</button></div>
   <ul id="song-list"></ul>
 </dialog>
-<script src="engine.js?v=3f7a6e4875"></script>
-<script src="app.js?v=3f7a6e4875"></script>
+<script src="engine.js?v=cd07a1713c"></script>
+<script src="app.js?v=cd07a1713c"></script>
 </body>
 </html>

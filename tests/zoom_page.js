@@ -23,7 +23,7 @@ const server = http.createServer((q, r) => { const u = q.url.split('?')[0], f = 
   const before = ((await left()) + 200) / (await wide());
   await pinch(100, 150);
   const after = ((await left()) + 200) / (await wide()); check(await wide() > w2 * 1.3 && Math.abs(after - before) < 0.005, `pinch zooms around the fingers: ${before.toFixed(3)}, ${after.toFixed(3)}`);
-  await p.click('#song'); await p.waitForTimeout(1500); check(await tall('chart') > 0.1, 'stays zoomed while the song plays'); await shot('song'); await p.click('#song');
+  await p.click('#hearT'); await p.waitForTimeout(1500); check(await tall('chart') > 0.1, 'stays zoomed while the song plays'); await shot('song'); await p.click('#hearT');
   await pinch(300, 30);
   await p.click('#hearT'); await p.waitForTimeout(300); check(await wide() === w1 && await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth) && !errors.length, 'back to normal, no errors ' + errors.join());
   await b.close(); server.close();
