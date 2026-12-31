@@ -49,20 +49,48 @@
   const setPlaying = (on) => { S.playing = on; const busy = on || !!S.phase; $('hearT').querySelector('path').setAttribute('d', busy ? 'M6 6h12v12H6z' : 'M7 4.5v15l12-7.5z'); $('hearT').lastChild.textContent = busy ? 'Stop' : 'Play'; $('hearT').disabled = !busy && (S.stale || !S.segs.length);
     $('go').disabled = !S.phase && (on || S.stale || !S.segs.length); $('hearMe').disabled = !S.hands && (busy || S.stale || !S.take); $('hearMe').lastChild.textContent = S.hands ? 'Next' : 'Me'; };      // one thing at a time
   let starting = null, held = null;      // the place under the finger while a slider is dragged
-  const total = () => S.y.length / RATE, spot = () => (S.head !== null ? S.from + S.head : held ?? song.currentTime);
-  const pauseSong = () => song.pause();
-  const loadSong = (blob) => { song.pause(); if (song.src) URL.revokeObjectURL(song.src); song.src = URL.createObjectURL(blob); cache = null; };
-  song.onplay = async () => {
-    while (!song.paused) {
-      if (held === null) {
-        if (looping() && !S.stale && song.currentTime >= S.from + S.len - 0.03) { song.pause(); song.currentTime = S.from; playOn(); return; }      // Loop was switched on along the way
-        const next = Math.min(S.from + S.len, total() - S.len);      // the part after this one is worked out ahead of time
-        if (song.currentTime > S.from + S.len * 0.3 && next > S.from + 0.05 && !S.stale) analyse(next, S.len);
-        reach(song.currentTime, true); mark(true);
-      }
+  // Where a sound is now. On some phones its clock stands still after a stop although it is heard; then time is counted here.
+  const clocks = new WeakMap();
+  function now(el) {
+    const raw = el.currentTime, at = performance.now(), c = clocks.get(el);
+    if (el.paused || !c || Math.abs(raw - c.raw) > 0.001) { clocks.set(el, { raw, at }); return raw; }
+    const gone = (at - c.at) / 1000; return gone > 0.6 ? Math.min(raw + gone * el.playbackRate, el.duration || Infinity) : raw;
+  }
+  // Start a sound at a place, silent until it is there. Does not wait for the phone to confirm it: some never do after a stop.
+  async function begin(el, place, rate, run) {
+    const ours = () => run === S.run; let error = null, tries = 0;
+    const go = () => { tries++; error = null; el.play().catch((e) => { error = e; }); };
+    el.preservesPitch = true; el.playbackRate = rate; el.currentTime = place; el.muted = place > 0.05; clocks.delete(el); go();
+    for (const t = performance.now(); ours() && performance.now() - t < 1500;) {
+      if (error && error.name !== 'AbortError') throw error;
+      if (S.paused) { /* paused during practice: it goes on when asked */ }
+      else if (el.paused || error) { if (el.paused) { if (tries > 5) break; go(); } else error = null; }
+      else if (!el.seeking && el.readyState > 1) { if (Math.abs(el.currentTime - place) <= 0.5) break; el.currentTime = place; }
       await frame();
     }
-  };
+    if (ours()) { el.muted = false; if (el.paused && !S.paused) throw error || new Error('no sound'); }
+  }
+  const total = () => S.y.length / RATE, spot = () => (S.head !== null ? S.from + S.head : held ?? now(song));
+  const pauseSong = () => { if (song.paused) return; const t = now(song); song.pause(); if (Math.abs(song.currentTime - t) > 0.5) song.currentTime = t; };
+  const loadSong = (blob) => { song.pause(); if (song.src) URL.revokeObjectURL(song.src); song.src = URL.createObjectURL(blob); cache = null; };
+  let watching = false;
+  async function watch() {
+    if (watching) return; watching = true;
+    try {
+      while (!song.paused) {
+        if (held === null && S.head === null) {
+          const t = now(song);
+          if (looping() && !S.stale && t >= S.from + S.len - 0.03) { song.pause(); song.currentTime = S.from; watching = false; playOn(); return; }      // Loop was switched on along the way
+          if (t >= total() - 0.05) { watching = false; song.pause(); song.onended(); return; }
+          const next = Math.min(S.from + S.len, total() - S.len);      // the part after this one is worked out ahead of time
+          if (t > S.from + S.len * 0.3 && next > S.from + 0.05 && !S.stale) analyse(next, S.len);
+          reach(t, true); mark(true);
+        }
+        await frame();
+      }
+    } finally { watching = false; }
+  }
+  song.onplay = watch;
   song.onpause = () => mark();
   const songOver = () => { stop(); reach(0); song.currentTime = 0; render(); mark(true); findDot(); status('Ready'); };
   song.onended = () => { if (looping()) { song.currentTime = S.from; playOn(); } else songOver(); };
@@ -402,12 +430,8 @@
   function stop() { if (S.hands) { S.hands = false; S.head = null; if (!S.stale && S.segs[S.a]) { song.currentTime = S.from + S.segs[S.a].start * DT; S.moved = true; } clearBox(); } if (starting !== null) { if (held === starting) { held = null; song.currentTime = starting; } starting = null; } if (S.head !== null) song.currentTime = S.from + S.head; S.run++; S.turn++; S.paused = false; S.el = null; S.phase = ''; setPlaying(false); audio.pause(); mine.pause(); pauseSong(); closeMic(); S.live = S.head = null; $('go').textContent = 'Start'; }
   const mine = new Audio();
   async function play(el, t0, t1, rate, run, each) {
-    el.pause(); el.preservesPitch = true; el.playbackRate = rate; el.currentTime = t0;
-    // A phone may start at 0 whatever was asked. Stay silent until it is in the right place.
-    S.el = el; el.muted = t0 > 0.05; await el.play();
-    for (let i = 0; i < 40 && run === S.run && (Math.abs(el.currentTime - t0) > 0.35 || el.seeking); i++) { if (!el.seeking) el.currentTime = t0; await frame(); }
-    el.muted = false;
-    while (run === S.run && !el.ended && el.currentTime < t1) { each(el.currentTime); await frame(); }
+    el.pause(); S.el = el; await begin(el, t0, rate, run);
+    while (run === S.run && !el.ended) { const t = now(el); if (t >= t1) break; each(t); await frame(); }
     if (run === S.run) S.el = null;
     el.pause();
   }
@@ -559,11 +583,9 @@
       S.moved = false;
       if (S.from + at > total() - 0.1) { if (S.from + S.len > total() - 0.1 && at > 0.2) { songOver(); return; } at = 0; }
       const place = S.from + at; held = starting = place; S.head = null;      // some phones begin at 0 whatever was asked, so hold the place until the sound is there
-      song.currentTime = place; song.preservesPitch = true; song.playbackRate = speed(); song.muted = true; await song.play();
-      for (let i = 0; i < 60 && run === S.run && (Math.abs(song.currentTime - place) > 0.5 || song.seeking); i++) { if (!song.seeking) song.currentTime = place; await frame(); }
-      song.muted = false; if (run !== S.run) return;
-      if (held === starting) held = null; starting = null;
-    } catch (e) { if (run === S.run && e.name !== 'AbortError') { stop(); render(); status('Sound could not play.'); } }
+      await begin(song, place, speed(), run); if (run !== S.run) return;
+      if (held === starting) held = null; starting = null; watch();
+    } catch (e) { if (run === S.run) { stop(); render(); status('Sound could not play.'); } }
   }
   $('hearT').onclick = () => { if (S.playing || S.phase) { stop(); render(); status('Ready'); } else playOn(); };
   // Play the part of the last try that belongs to the chosen swaras.
