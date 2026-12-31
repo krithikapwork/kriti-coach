@@ -1,6 +1,6 @@
 {
   const V = window.Veena, $ = (id) => document.getElementById(id), RATE = 32000, DT = V.DT;
-  const S = { y: null, name: '', from: 0, len: 12, teacher: null, sa: 146.8, mySa: null, segs: [], a: 0, b: 0, take: null, live: null, head: null, run: 0, phase: '', speed: 100, sel: false, stale: false, playing: false, noTalam: true, zoom: 1 };
+  const S = { y: null, name: '', from: 0, len: 12, teacher: null, sa: 146.8, mySa: null, segs: [], a: 0, b: 0, take: null, live: null, head: null, run: 0, phase: '', speed: 100, sel: false, stale: false, playing: false, paused: false, turn: 0, el: null, noTalam: true, zoom: 1 };
   const off = (s) => S.noTalam && s.talam;      // a talam string, hidden and not marked
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   const status = (t) => { $('status').textContent = t; };
@@ -46,8 +46,8 @@
   }
   // The whole song. The white slider is its place, shown on the track and on the graph alike.
   const song = new Audio();
-  const setPlaying = (on) => { S.playing = on; $('hearT').querySelector('path').setAttribute('d', on ? 'M6 6h12v12H6z' : 'M7 4.5v15l12-7.5z'); $('hearT').lastChild.textContent = on ? 'Stop' : 'Play'; $('hearT').disabled = !on && (S.stale || !S.segs.length); };
-  let held = null;      // the place under the finger while a slider is dragged
+  const setPlaying = (on) => { S.playing = on; const busy = on || !!S.phase; $('hearT').querySelector('path').setAttribute('d', busy ? 'M6 6h12v12H6z' : 'M7 4.5v15l12-7.5z'); $('hearT').lastChild.textContent = busy ? 'Stop' : 'Play'; $('hearT').disabled = !busy && (S.stale || !S.segs.length); };
+  let starting = null, held = null;      // the place under the finger while a slider is dragged
   const total = () => S.y.length / RATE, spot = () => (S.head !== null ? S.from + S.head : held ?? song.currentTime);
   const pauseSong = () => song.pause();
   const loadSong = (blob) => { song.pause(); if (song.src) URL.revokeObjectURL(song.src); song.src = URL.createObjectURL(blob); cache = null; };
@@ -365,9 +365,24 @@
     for (let k = -4; k <= 4; k++) if (Math.abs(want(i - late + k) - cents) <= room) return true;
     return false;
   };
+  // Pause and continue in the middle of a try. The microphone stops listening too, so nothing is marked as missed.
+  const unpaused = async (run) => { while (S.paused && run === S.run) await frame(); };
+  function pause() {
+    S.paused = true; S.turn++; if (!/^\d$/.test($('status').textContent)) S.before = $('status').textContent;
+    if (S.el) { S.el.pause(); if (mic) mic.on = false; }
+    $('go').textContent = 'Continue'; status('Paused');
+  }
+  async function goOn() {
+    const run = S.run, turn = ++S.turn, el = S.el; S.paused = false; $('go').textContent = 'Pause';
+    if (!el) { status(S.before); return; }
+    if (S.phase === 'you') { await countIn(run, turn); if (run !== S.run || turn !== S.turn) return; mic.on = true; }      // clicks again, to come in together
+    status(S.before); el.play().catch(() => {});
+  }
   // Three clicks, so both can start together.
-  async function countIn(run) {
-    for (let n = 3; n > 0 && run === S.run; n--) {
+  async function countIn(run, turn) {
+    const here = () => run === S.run && (turn === undefined || turn === S.turn);
+    for (let n = 3; n > 0 && here(); n--) {
+      if (turn === undefined) { await unpaused(run); if (!here()) return; }
       status(String(n));
       const o = mic.ctx.createOscillator(), g = mic.ctx.createGain(), t = mic.ctx.currentTime;
       o.frequency.value = 1000; g.gain.setValueAtTime(0.25, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.06);
@@ -376,23 +391,25 @@
     }
   }
   const frame = () => new Promise((r) => { const t = setTimeout(r, 60); requestAnimationFrame(() => { clearTimeout(t); r(); }); });
-  function stop() { if (S.head !== null) song.currentTime = S.from + S.head; S.run++; S.phase = ''; setPlaying(false); audio.pause(); mine.pause(); pauseSong(); closeMic(); S.live = S.head = null; $('go').textContent = 'Start'; }
+  function stop() { if (starting !== null) { if (held === starting) { held = null; song.currentTime = starting; } starting = null; } if (S.head !== null) song.currentTime = S.from + S.head; S.run++; S.turn++; S.paused = false; S.el = null; S.phase = ''; setPlaying(false); audio.pause(); mine.pause(); pauseSong(); closeMic(); S.live = S.head = null; $('go').textContent = 'Start'; }
   const mine = new Audio();
   async function play(el, t0, t1, rate, run, each) {
     el.pause(); el.preservesPitch = true; el.playbackRate = rate; el.currentTime = t0;
-    await el.play();
+    S.el = el; await el.play();
     while (run === S.run && !el.ended && el.currentTime < t1) { each(el.currentTime); await frame(); }
+    if (run === S.run) S.el = null;
     el.pause();
   }
   async function cycle() {
     const run = ++S.run, alive = () => run === S.run;
     audio.pause(); mine.pause(); pauseSong();
-    $('go').textContent = 'Stop'; S.phase = 'wait'; render(); status('Allow the microphone');
+    $('go').textContent = 'Pause'; S.phase = 'wait'; render(); status('Allow the microphone');
     try { await getMic(); } catch (e) { if (alive()) { stop(); status(e.message); } return; }
     let n = 0;
     try {
       while (alive()) {
-        n++;
+        await unpaused(run); if (!alive()) return;
+        n++; $('go').textContent = 'Pause';
         const t0 = S.segs[S.a].start * DT, t1 = S.segs[S.b].end * DT, together = along(), rate = speed(), want = (t1 - t0) / rate;
         let done = 0, start = -1, lastHeard = 0, voiced = 0, over = false, check = 4, echo = null;
         const teacherOnly = () => { stop(); S.take = null; render(); status(HEADPHONES); };
@@ -431,7 +448,7 @@
           }
           if (!alive()) return;
         }
-        mic.on = false; $('go').textContent = 'Stop'; S.live = S.head = null;
+        mic.on = false; $('go').textContent = 'Pause'; S.live = S.head = null; mark(true);
         if (start < 0 || voiced < Math.min(20, 0.2 * want / DT)) { stop(); S.take = null; render(); status('Nothing heard'); return; }
         S.phase = 'wait'; const good = grade(echo);
         if (good) { stop(); render(); status('Matched, try ' + n); return; }
@@ -470,28 +487,30 @@
   const hear = async (el, t0, t1, rate) => { stop(); const run = S.run; render(); findDot(); try { await play(el, t0, t1, rate, run, (t) => { if (el === audio) follow(t); }); } catch (e) { status('Sound could not play.'); } if (run === S.run) { S.head = null; follow(null); } };
 
   // ---- Controls ----
-  $('go').onclick = () => { if (S.phase === 'you' && !along()) S.finish = true; else if (S.phase) { stop(); render(); status('Ready'); } else cycle(); };
-  // Play the teacher. With Loop on, the green part (or else the yellow part) goes round and round. With Loop off, a green part plays
-  // once, and otherwise the song carries on from the white slider with the yellow part moving along.
+  $('go').onclick = () => { if (S.phase === 'you' && !along()) S.finish = true; else if (S.phase && S.phase !== 'sa') { S.paused ? goOn() : pause(); } else if (S.phase) { stop(); render(); status('Ready'); } else cycle(); };
+  // Play the teacher. With Loop on, the green part (or else the yellow part) goes round and round. With Loop off, the song
+  // carries on from the white slider (or from the green part, if the slider is outside it) and the yellow part moves along.
   let ready = false;
   async function playOn() {
     const home = song.currentTime; stop(); const run = S.run; setPlaying(true); render(); findDot(); status('Playing');
     let at = home - S.from; const part = () => (S.sel ? [S.segs[S.a].start * DT, S.segs[S.b].end * DT] : [0, S.len]);
     try {
       if (!ready) { ready = true; for (const el of [audio, song]) { el.play().catch(() => {}); el.pause(); } }      // phones let sound start later only if it was first asked for by a tap
-      while (S.sel || looping()) {
+      while (looping()) {
         const [a, b] = part(); if (at < a || at > b - 0.1) at = a;      // from the white slider, when it is in there
-        await play(audio, at, b, speed(), run, follow); if (run !== S.run) return;
-        S.head = null; at = a;
-        if (looping()) continue;
-        if (S.sel) { song.currentTime = home; stop(); render(); status('Ready'); return; }
-        if (S.from + S.len > total() - 0.1) { songOver(); return; }
-        song.currentTime = S.from + S.len;
+        S.head = at; await play(audio, at, b, speed(), run, follow); if (run !== S.run) return;
+        at = looping() ? a : b; S.head = at;      // Loop was switched off along the way: go on from here
       }
-      song.preservesPitch = true; song.playbackRate = speed(); await song.play();
+      if (S.sel && (at < part()[0] || at > part()[1])) at = part()[0];
+      if (S.from + at > total() - 0.1) { if (S.from + S.len > total() - 0.1 && at > 0.2) { songOver(); return; } at = 0; }
+      const place = S.from + at; held = starting = place; S.head = null;      // some phones begin at 0 whatever was asked, so hold the place until the sound is there
+      song.currentTime = place; song.preservesPitch = true; song.playbackRate = speed(); await song.play();
+      if (run !== S.run) return;
+      if (Math.abs(song.currentTime - place) > 0.7) song.currentTime = place;
+      if (held === starting) held = null; starting = null;
     } catch (e) { if (run === S.run && e.name !== 'AbortError') { stop(); render(); status('Sound could not play.'); } }
   }
-  $('hearT').onclick = () => { if (S.playing) { stop(); render(); status('Ready'); } else playOn(); };
+  $('hearT').onclick = () => { if (S.playing || S.phase) { stop(); render(); status('Ready'); } else playOn(); };
   // Play the part of the last try that belongs to the chosen swaras.
   $('hearMe').onclick = () => { const s = S.take.results.slice(S.a, S.b + 1).filter((r) => r?.span).map((r) => r.span); if (s.length) hear(mine, s[0][0] * DT, s[s.length - 1][1] * DT, 1); };
   $('clear').onclick = () => { if (S.phase || !audio.paused || !mine.paused) { stop(); status('Ready'); } clearBox(); render(); };
@@ -549,7 +568,7 @@
   $('setSa').onclick = () => { const s = under(); if (!s) return; const c = s.m.centre; let hz = S.sa * 2 ** (c / 1200); while (hz > 260) hz /= 2; while (hz < 90) hz *= 2; setSa(hz); };
   $('mySa').onchange = () => { const v = +$('mySa').value; if (v >= 50 && v <= 600) { S.mySa = v; S.mySaSet = true; save(); } };
   $('findSa').onclick = async () => {
-    sheet.close(); stop(); const run = S.run; S.phase = 'wait'; $('go').textContent = 'Stop'; status('Pluck your Sa');
+    sheet.close(); stop(); const run = S.run; S.phase = 'sa'; setPlaying(false); $('go').textContent = 'Stop'; status('Pluck your Sa');
     try {
       await getMic(); if (run !== S.run) return; listen();
       const f = []; let done = 0;

@@ -398,7 +398,7 @@
     });
     // Neither clue is enough alone: a device can drop a sliver of sound, which shifts the delay, and a held note can fit by chance.
     share.agree = maxOf(lags.map((a) => lags.filter((b) => Math.abs(a - b) <= 0.002 * SR).length)) / lags.length;
-    share.heard = share.agree + share(0, len) >= 1;
+    share.heard = share(0, len) >= 0.34 && share.agree + share(0, len) >= 1.06;      // short clips can agree by chance
     return share;
   }
   function filterShare(mic, played, { taps = 2048, from = -0.05, to = 0.8 } = {}) {

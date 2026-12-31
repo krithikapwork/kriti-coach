@@ -10,6 +10,8 @@ const server = http.createServer((q, r) => { const u = q.url.split('?')[0], f = 
   const names = () => p.$$eval('#names button:not([hidden])', (x) => x.map((e) => e.textContent).join(' ')), pick = () => p.$$eval('#names .in', (x) => x.map((e) => e.textContent).join(' ')), reel = () => p.evaluate(() => document.getElementById('reel').scrollLeft), playing = async () => (await p.textContent('#hearT')) === 'Stop', left = () => p.evaluate(() => document.getElementById('scroll').scrollLeft);
   const middle = async (id) => { const r = await p.locator(id).boundingBox(); return [r.x + r.width / 2, r.y + r.height / 2]; };
   const drag = async (id, dx, hold = 0) => { const [x, y] = await middle(id); await p.mouse.move(x, y); await p.mouse.down(); await p.mouse.move(x + dx / 2, y); await p.mouse.move(x + dx, y); if (hold) await idle(hold); await p.mouse.up(); await idle(80); };
+  // Like some phones: the first time sound starts, it starts from 0.
+  await p.addInitScript(() => { const play = HTMLMediaElement.prototype.play, seen = new WeakSet(); HTMLMediaElement.prototype.play = function () { const r = play.call(this); if (this.duration > 60 || !this.duration) { if (!seen.has(this)) { r.then(() => {}, () => {}); return r.then((v) => { seen.add(this); this.currentTime = 0; return v; }); } } return r; }; });
   await p.goto(`http://localhost:${server.address().port}/`); await status('Ready');
   await p.setInputFiles('#file', file); await p.waitForFunction(() => document.getElementById('sheet').open, null, { timeout: 30000 }); await p.click('#close'); await status('Ready');
   const [y0, y1] = await yellow(); check(await both() && await inside() && Math.abs(await at() - y0) < 0.2, `opens with the slider at the start of the yellow part: ${await at()}, ${y0} to ${y1}`); await shot('open');
@@ -36,9 +38,12 @@ const server = http.createServer((q, r) => { const u = q.url.split('?')[0], f = 
   await drag('#b1', -300); check(await wide() > 0 && await wide() < w2, 'the handles cannot cross: ' + await pick()); await drag('#b1', 100); check(await same(), 'the slider has not moved');
   // Loop on: the green part goes round, and the track stays put.
   const [ya] = await yellow(), rr = await reel(), seen = []; await p.click('#hearT'); for (let i = 0; i < 60; i++) { seen.push(await at()); await idle(100); }
-  const turns = seen.filter((v, i) => i && v < seen[i - 1] - 0.05).length; check(await playing() && turns >= 2 && (await yellow())[0] === ya && await reel() === rr && await both(), `Loop repeats the selection: ${turns} times, ${Math.min(...seen)} to ${Math.max(...seen)}, track still`); await shot('loop');
+  const turns = seen.filter((v, i) => i && v < seen[i - 1] - 0.05).length; check(await playing() && turns >= 2 && Math.min(...seen) > ya - 0.2 && (await yellow())[0] === ya && await reel() === rr && await both(), `Loop repeats the selection: ${turns} times, ${Math.min(...seen)} to ${Math.max(...seen)}, track still`); await shot('loop');
   await p.click('#hearT'); const st = await at(); await idle(300); check(!(await playing()) && Math.abs(await at() - st) < 0.15, `Stop, and the slider stays: ${st}`);
-  await p.click('#loop'); await p.mouse.click(chart.x + 8, chart.y + 200); const home = await at(); await p.click('#hearT'); await p.waitForFunction(() => document.getElementById('hearT').textContent === 'Play', null, { timeout: 15000 }); check(Math.abs(await at() - home) < 0.11, `Loop off: once, then back to ${home}`);
+  // Loop off with a green part: the song goes on past it, into the next yellow part, and never jumps back.
+  await p.click('#loop'); const boxEnd = Math.max(...seen), path_ = []; await p.click('#hearT'); for (let i = 0; i < 150; i++) { path_.push(await at()); await idle(100); }
+  await settled(); check(await playing() && path_[149] > boxEnd + 10 && (await yellow())[0] > ya + 5 && path_.every((v, i) => !i || v >= path_[i - 1] - 0.11) && await inside(), `Loop off carries on past the green part: ${path_[0]} to ${path_[149]}, yellow from ${ya} to ${(await yellow())[0]}`);
+  await p.click('#hearT'); await chips.nth(1).click();
   await p.mouse.click(chart.x + 200, chart.y + 200); const rest = await at();
   await p.click('#clear'); check(await pick() === '' && await p.isHidden('#box') && Math.abs(await at() - rest) < 0.11, `✕ clears it, slider stays: ${await at()}`);
 await drag('#gdot', -40); const go = await at(); await p.click('#hearT'); await idle(300); check(await at() >= go && await at() < go + 0.8, `Play starts from the white slider: ${go}, ${await at()}`); await p.click('#hearT');
