@@ -1,6 +1,6 @@
 {
   const V = window.Veena, $ = (id) => document.getElementById(id), RATE = 32000, DT = V.DT;
-  const S = { y: null, name: '', from: 0, len: 12, teacher: null, sa: 146.8, mySa: null, segs: [], a: 0, b: 0, take: null, live: null, head: null, run: 0, phase: '', speed: 100, sel: false, stale: false, playing: false, paused: false, turn: 0, el: null, noTalam: true, zoom: 1 };
+  const S = { y: null, name: '', from: 0, len: 12, teacher: null, sa: 146.8, mySa: null, segs: [], a: 0, b: 0, take: null, live: null, head: null, run: 0, phase: '', speed: 100, sel: false, stale: false, playing: false, paused: false, moved: false, turn: 0, el: null, noTalam: true, zoom: 1 };
   const off = (s) => S.noTalam && s.talam;      // a talam string, hidden and not marked
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   const status = (t) => { $('status').textContent = t; };
@@ -102,7 +102,7 @@
     loading = false; if (S.resume) { S.resume = false; if (held === null && !S.phase && !S.playing) playOn(); }
   }
   const audio = new Audio();
-  const player = (el, y, rate) => { if (el.src) URL.revokeObjectURL(el.src); el.src = URL.createObjectURL(wav(y, rate)); };
+  const player = (el, y, rate) => { if (el.src) URL.revokeObjectURL(el.src); el.preload = 'auto'; el.src = URL.createObjectURL(wav(y, rate)); };
   function useWindow(keepSa) {
     S.len = Math.min(total(), Math.max(1, Math.min(30, S.len))); S.from = Math.max(0, Math.min(S.from, total() - S.len)); S.stale = false;
     const y = S.y.slice(Math.round(S.from * RATE), Math.round((S.from + S.len) * RATE));
@@ -301,10 +301,10 @@
     [['b0', x0, x0 - 32, S.a], ['b1', x1, x1 - 12, S.b]].forEach(([id, x, l, i]) => { const e = $(id), at = Math.max(0, Math.min(W - 44, l)); e.style.left = at + 'px'; e.style.setProperty('--k', Math.max(11, Math.min(33, x - at)) + 'px'); e.setAttribute('aria-valuemin', 1); e.setAttribute('aria-valuemax', S.segs.length); e.setAttribute('aria-valuenow', i + 1); e.setAttribute('aria-valuetext', pretty(S.segs[i].name)); });
   }
   // Selecting never moves the white slider.
-  function choose(a, b) { if (S.phase || !audio.paused || !mine.paused || !song.paused) { stop(); status('Ready'); } S.a = a; S.b = b; S.sel = true; render(); }
+  function choose(a, b) { if (S.phase || !audio.paused || !mine.paused || !song.paused) { stop(); status('Ready'); } S.a = a; S.b = b; S.sel = true; S.moved = false; render(); }
   const clearBox = () => { S.sel = false; S.a = 0; S.b = S.segs.length - 1; };
   // Tapping the graph moves the white slider there, and nothing else.
-  function tap(t) { if (S.stale) return; const on = S.playing; if (on || S.phase || !mine.paused) { stop(); render(); status('Ready'); } song.currentTime = S.from + Math.max(0, Math.min(S.len - 0.02, t + 0.001)); mark(); if (on) playOn(); }
+  function tap(t) { if (S.stale) return; const on = S.playing; if (on || S.phase || !mine.paused) { stop(); render(); status('Ready'); } song.currentTime = S.from + Math.max(0, Math.min(S.len - 0.02, t + 0.001)); S.moved = true; mark(); if (on) playOn(); }
 
   // ---- Microphone ----
   let mic = null;
@@ -395,7 +395,10 @@
   const mine = new Audio();
   async function play(el, t0, t1, rate, run, each) {
     el.pause(); el.preservesPitch = true; el.playbackRate = rate; el.currentTime = t0;
-    S.el = el; await el.play();
+    // A phone may start at 0 whatever was asked. Stay silent until it is in the right place.
+    S.el = el; el.muted = t0 > 0.05; await el.play();
+    for (let i = 0; i < 40 && run === S.run && (Math.abs(el.currentTime - t0) > 0.35 || el.seeking); i++) { if (!el.seeking) el.currentTime = t0; await frame(); }
+    el.muted = false;
     while (run === S.run && !el.ended && el.currentTime < t1) { each(el.currentTime); await frame(); }
     if (run === S.run) S.el = null;
     el.pause();
@@ -405,6 +408,11 @@
     audio.pause(); mine.pause(); pauseSong();
     $('go').textContent = 'Pause'; S.phase = 'wait'; render(); status('Allow the microphone');
     try { await getMic(); } catch (e) { if (alive()) { stop(); status(e.message); } return; }
+    if (!S.sel) {      // from the white slider if it was moved, else the whole yellow part
+      clearBox(); const at = (song.currentTime - S.from) / DT, i = S.segs.findIndex((s) => s.end > at + 5);
+      if (S.moved && i > 0) S.a = i;
+    }
+    S.moved = false;
     let n = 0;
     try {
       while (alive()) {
@@ -497,16 +505,18 @@
     try {
       if (!ready) { ready = true; for (const el of [audio, song]) { el.play().catch(() => {}); el.pause(); } }      // phones let sound start later only if it was first asked for by a tap
       while (looping()) {
-        const [a, b] = part(); if (at < a || at > b - 0.1) at = a;      // from the white slider, when it is in there
-        S.head = at; await play(audio, at, b, speed(), run, follow); if (run !== S.run) return;
+        const [a, end] = part(), b = S.moved && at > end - 0.1 ? S.len : end;      // moved past the green part: on to the end of the yellow part first
+        if (at > b - 0.1 || (at < a && !S.moved)) at = a;      // always from the white slider if it was moved there
+        S.moved = false; S.head = at; await play(audio, at, b, speed(), run, follow); if (run !== S.run) return;
         at = looping() ? a : b; S.head = at;      // Loop was switched off along the way: go on from here
       }
-      if (S.sel && (at < part()[0] || at > part()[1])) at = part()[0];
+      if (S.sel && !S.moved && (at < part()[0] || at > part()[1])) at = part()[0];
+      S.moved = false;
       if (S.from + at > total() - 0.1) { if (S.from + S.len > total() - 0.1 && at > 0.2) { songOver(); return; } at = 0; }
       const place = S.from + at; held = starting = place; S.head = null;      // some phones begin at 0 whatever was asked, so hold the place until the sound is there
-      song.currentTime = place; song.preservesPitch = true; song.playbackRate = speed(); await song.play();
-      if (run !== S.run) return;
-      if (Math.abs(song.currentTime - place) > 0.7) song.currentTime = place;
+      song.currentTime = place; song.preservesPitch = true; song.playbackRate = speed(); song.muted = true; await song.play();
+      for (let i = 0; i < 60 && run === S.run && (Math.abs(song.currentTime - place) > 0.5 || song.seeking); i++) { if (!song.seeking) song.currentTime = place; await frame(); }
+      song.muted = false; if (run !== S.run) return;
       if (held === starting) held = null; starting = null;
     } catch (e) { if (run === S.run && e.name !== 'AbortError') { stop(); render(); status('Sound could not play.'); } }
   }
@@ -650,13 +660,13 @@
     $(grip).onpointermove = (e) => { if (held !== null && $(grip).hasPointerCapture(e.pointerId)) go(e); };
     $(grip).onpointerup = $(grip).onpointercancel = () => {
       if (held === null) return;
-      clearInterval(edge); song.currentTime = held; held = null; mark(); if (lane === 'seek') findDot();
+      clearInterval(edge); song.currentTime = held; held = null; S.moved = true; mark(); if (lane === 'seek') findDot();
       if (resume) S.stale ? (S.resume = true) : playOn();
     };
     $(dot).onkeydown = (e) => {
       const by = steps[e.key]; if (!by || !S.y) return;
       e.preventDefault(); if (S.phase || !audio.paused) { stop(); render(); status('Ready'); }
-      const a = lane === 'seek' ? 0 : S.from, t = Math.max(a, Math.min((lane === 'seek' ? total() : S.from + S.len) - 0.05, song.currentTime + by)); reach(t); song.currentTime = t; mark(true); findDot();
+      const a = lane === 'seek' ? 0 : S.from, t = Math.max(a, Math.min((lane === 'seek' ? total() : S.from + S.len) - 0.05, song.currentTime + by)); reach(t); song.currentTime = t; S.moved = true; mark(true); findDot();
     };
   }
   slider('seek', 'dot', (e) => Math.min(total() - 0.05, seconds(e)), { ArrowLeft: -2, ArrowDown: -2, ArrowRight: 2, ArrowUp: 2, PageDown: -30, PageUp: 30 });
@@ -694,19 +704,48 @@
     } catch (e) {}
     S.y = sample(); loadSong(wav(S.y, RATE)); S.name = 'Sample'; $('name').textContent = 'Sample'; peaks = null; S.from = 0; S.len = S.y.length / RATE; S.sa = S.mySa = 146.8; song.currentTime = 0; useWindow(true);
   }
-  // Phones keep an old copy of the page open. When the app comes back to the front, move to the newest version.
-  const VERSION = /v=(\w+)/, mineIs = VERSION.exec(document.querySelector('script[src^="app.js"]').src)?.[1];
-  async function update() {
-    if (!mineIs || document.hidden) return;
-    try {
-      const page = location.pathname, r = await fetch(page, { cache: 'reload' }), v = r.ok && VERSION.exec(await r.text())?.[1];
-      if (!v || v === mineIs || sessionStorage.getItem('veena-version') === v) return;
-      const idle = () => !S.phase && audio.paused && mine.paused && song.paused && !grab && !document.querySelector('dialog[open]');
-      while (!idle()) await wait(2000);
-      sessionStorage.setItem('veena-version', v); location.reload();
-    } catch (e) {}      // offline: carry on with this one
+  // ---- New versions ----
+  // Phones keep an old copy of the page. Look for a new one on opening, on coming back, and every two minutes while open.
+  // Its files are fetched and checked against its stamp first (see tools/stamp.py), so that a new page never runs with old scripts.
+  const mineIs = /v=(\w+)/.exec(document.querySelector('script[src^="app.js"]').src)?.[1] || '';
+  let fresh = null, checking = null, touched = Date.now();
+  async function look() {
+    const get = async (u) => { const r = await fetch(u, { cache: 'reload' }); if (!r.ok) throw new Error(u); return r.text(); };
+    const page = await get(location.pathname + '?t=' + Date.now()), v = /app\.js\?v=(\w+)/.exec(page)?.[1];
+    if (!v || v === mineIs) return 'same';
+    const [a, e] = await Promise.all(['app.js?v=' + v, 'engine.js?v=' + v].map(get)), all = new TextEncoder().encode(page.replace(/\.js\?v=\w+/g, '.js') + a + e);
+    const sum = [...new Uint8Array(await crypto.subtle.digest('SHA-256', all))].map((b) => b.toString(16).padStart(2, '0')).join('').slice(0, 10);
+    if (sum !== v) return 'later';      // still on its way
+    fresh = v; return 'new';
   }
-  document.addEventListener('visibilitychange', update); setTimeout(update, 1500);
+  const update = () => (checking ??= look().catch(() => 'offline').then((r) => { checking = null; if (r === 'later') setTimeout(update, 20000); settle(); return r; }));
+  const busy = () => !!S.phase || S.playing || !audio.paused || !mine.paused || !song.paused || !!grab || held !== null || !!document.querySelector('dialog[open]') || loading;
+  function move() {
+    try { sessionStorage.setItem('veena-place', JSON.stringify({ name: S.name, at: song.currentTime, sel: S.sel ? [S.a, S.b] : null, zoom: S.zoom })); } catch (e) {}
+    location.replace(location.pathname + '?v=' + fresh);
+  }
+  // Never in the middle of something. With a try on screen it waits for a tap on Update, or for the app to be put away.
+  function settle() {
+    if (!fresh) return;
+    const away = document.hidden;
+    if (!busy() && (away || (!S.take && Date.now() - touched > 4000))) { move(); return; }
+    $('update').hidden = busy() || !S.take;
+  }
+  addEventListener('pointerdown', () => { touched = Date.now(); }, true);
+  setInterval(settle, 1500); setInterval(() => { if (!document.hidden) update(); }, 120000); setTimeout(update, 1500);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) settle(); else update(); });
+  for (const e of ['pageshow', 'online', 'focus']) addEventListener(e, () => { if (!document.hidden) update(); });
+  $('update-now').onclick = move;
+  $('version').textContent = 'Version ' + mineIs.slice(0, 6);
+  $('check').onclick = async () => { $('check').textContent = 'Checking…'; const r = await update(); $('check').textContent = { same: 'Up to date', new: 'Updating…', later: 'Try in a minute', offline: 'No connection' }[r]; if (r === 'new') { sheet.close(); move(); } else setTimeout(() => { $('check').textContent = 'Check'; }, 3000); };
+  // After an update, go back to the same place.
+  function comeBack() {
+    let o = null; try { o = JSON.parse(sessionStorage.getItem('veena-place')); sessionStorage.removeItem('veena-place'); } catch (e) {}
+    if (!o || o.name !== S.name || !S.segs.length) return;
+    S.zoom = o.zoom || 1; if (o.at >= S.from && o.at < S.from + S.len) song.currentTime = o.at;
+    if (o.sel && o.sel[1] < S.segs.length) { [S.a, S.b] = o.sel; S.sel = true; }
+    render(); mark(true); findDot();
+  }
   // Open the last song used here.
   (async () => {
     status('Opening…');
@@ -717,7 +756,7 @@
     }
     const f = o.name ? await store('readonly', (s) => s.get(KEY + o.name)) : null;
     if (S.y) return;
-    if (f) { await open(f, o.name, songs()[o.name] || o); if (S.y) return; }
-    await openSample();
+    if (f) { await open(f, o.name, songs()[o.name] || o); if (S.y) { comeBack(); return; } }
+    await openSample(); comeBack();
   })();
 }

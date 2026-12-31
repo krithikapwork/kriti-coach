@@ -2,7 +2,7 @@
 const { chromium } = require('playwright'), http = require('http'), fs = require('fs'), path = require('path');
 const [dir, shots, only] = process.argv.slice(2), live = path.join(__dirname, '../live');
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.mp3': 'audio/mpeg' };
-const server = http.createServer((q, r) => { const f = path.join(live, q.url === '/' ? 'index.html' : path.basename(q.url.split('?')[0])); if (!fs.existsSync(f)) { r.writeHead(404); return r.end(); } r.writeHead(200, { 'content-type': types[path.extname(f)] }); r.end(fs.readFileSync(f)); }).listen(0);
+const server = http.createServer((q, r) => { const f = path.join(live, q.url.split('?')[0] === '/' ? 'index.html' : path.basename(q.url.split('?')[0])); if (!fs.existsSync(f)) { r.writeHead(404); return r.end(); } r.writeHead(200, { 'content-type': types[path.extname(f)] }); r.end(fs.readFileSync(f)); }).listen(0);
 async function run(name, { mic, along = false, loop = false, size, wantStatus, wantNotes, wantOrange, after, during }) {
   const args = ['--use-fake-ui-for-media-stream', '--autoplay-policy=no-user-gesture-required'];
   if (mic) args.push('--use-fake-device-for-media-stream', `--use-file-for-fake-audio-capture=${dir}/${mic}.wav`);

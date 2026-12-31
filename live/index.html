@@ -87,6 +87,7 @@ dialog h2{margin:0 auto 0 0;font-size:22px;font-weight:600}
 input[type=number],select{width:88px;min-height:44px;border-radius:10px;border:1px solid #83405a;background:#4a0d24;padding:0 10px}
 select{width:auto}
 .track{margin-top:12px}
+#update{display:flex;align-items:center;justify-content:space-between;margin-top:10px}
 .row{display:flex;align-items:flex-start;gap:4px}
 .bar{flex:1;overflow-x:auto;overflow-y:hidden;scrollbar-width:none}.bar::-webkit-scrollbar{display:none}
 #seek{position:relative;height:34px;margin:0 14px;cursor:pointer}
@@ -119,6 +120,7 @@ select{width:auto}
     <span class="icon file"><label for="file"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15.5V4M7.5 8.5 12 4l4.5 4.5M4 15v3.5A1.5 1.5 0 0 0 5.5 20h13a1.5 1.5 0 0 0 1.5-1.5V15"/></svg></label><input id="file" type="file" aria-label="Upload teacher clip" accept="audio/*,.m4a,.mp3,.wav,.opus,.ogg"></span>
     <button class="icon" id="gear" aria-label="Settings"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.6"/><circle cx="8" cy="17" r="2.6"/></svg></button>
   </header>
+  <div id="update" role="status" hidden><span>New version ready</span><button class="pill" id="update-now">Update</button></div>
   <div class="track">
     <div class="row"><div class="bar" id="reel"><div id="reel-in"><div id="strip"><canvas id="over" aria-hidden="true"></canvas><div id="sel"></div>
       <button class="grip" id="g0" role="slider" aria-label="Start of the portion"></button><button class="grip" id="g1" role="slider" aria-label="End of the portion"></button><i id="now"></i></div><div id="seek"><button id="dot" role="slider" aria-label="Place in the song"></button><span id="time" aria-hidden="true"></span></div></div></div></div>
@@ -153,12 +155,13 @@ select{width:auto}
   <div class="set"><label for="mySa">My Sa (Hz)</label><button class="pill" id="findSa">Listen</button><input id="mySa" type="number" min="50" max="600" step="0.1"></div>
   <div class="set"><span>Hide talam strings</span><button class="pill" id="talam" aria-label="Hide talam strings" aria-pressed="true">On</button></div>
   <div class="set"><label for="strict">Match</label><select id="strict"><option value="1.6">Easy</option><option value="1" selected>Normal</option><option value="0.75">Strict</option></select></div>
+  <div class="set"><span id="version"></span><button class="pill" id="check">Check</button></div>
 </dialog>
 <dialog id="songs" aria-labelledby="songs-title">
   <div class="top"><h2 id="songs-title">My songs</h2><button class="pill" id="songs-close">Close</button></div>
   <ul id="song-list"></ul>
 </dialog>
-<script src="engine.js?v=30d19ce0bc"></script>
-<script src="app.js?v=30d19ce0bc"></script>
+<script src="engine.js?v=6c2876d208"></script>
+<script src="app.js?v=6c2876d208"></script>
 </body>
 </html>

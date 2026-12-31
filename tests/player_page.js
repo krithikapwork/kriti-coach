@@ -11,7 +11,7 @@ const server = http.createServer((q, r) => { const u = q.url.split('?')[0], f = 
   const middle = async (id) => { const r = await p.locator(id).boundingBox(); return [r.x + r.width / 2, r.y + r.height / 2]; };
   const drag = async (id, dx, hold = 0) => { const [x, y] = await middle(id); await p.mouse.move(x, y); await p.mouse.down(); await p.mouse.move(x + dx / 2, y); await p.mouse.move(x + dx, y); if (hold) await idle(hold); await p.mouse.up(); await idle(80); };
   // Like some phones: the first time sound starts, it starts from 0.
-  await p.addInitScript(() => { const play = HTMLMediaElement.prototype.play, seen = new WeakSet(); HTMLMediaElement.prototype.play = function () { const r = play.call(this); if (this.duration > 60 || !this.duration) { if (!seen.has(this)) { r.then(() => {}, () => {}); return r.then((v) => { seen.add(this); this.currentTime = 0; return v; }); } } return r; }; });
+  await p.addInitScript(() => { const play = HTMLMediaElement.prototype.play, seen = new WeakMap(); HTMLMediaElement.prototype.play = function () { const r = play.call(this); if (seen.get(this) === this.src) return r; return r.then((v) => { seen.set(this, this.src); this.currentTime = 0; return v; }); }; });
   await p.goto(`http://localhost:${server.address().port}/`); await status('Ready');
   await p.setInputFiles('#file', file); await p.waitForFunction(() => document.getElementById('sheet').open, null, { timeout: 30000 }); await p.click('#close'); await status('Ready');
   const [y0, y1] = await yellow(); check(await both() && await inside() && Math.abs(await at() - y0) < 0.2, `opens with the slider at the start of the yellow part: ${await at()}, ${y0} to ${y1}`); await shot('open');
@@ -44,8 +44,11 @@ const server = http.createServer((q, r) => { const u = q.url.split('?')[0], f = 
   await p.click('#loop'); const boxEnd = Math.max(...seen), path_ = []; await p.click('#hearT'); for (let i = 0; i < 150; i++) { path_.push(await at()); await idle(100); }
   await settled(); check(await playing() && path_[149] > boxEnd + 10 && (await yellow())[0] > ya + 5 && path_.every((v, i) => !i || v >= path_[i - 1] - 0.11) && await inside(), `Loop off carries on past the green part: ${path_[0]} to ${path_[149]}, yellow from ${ya} to ${(await yellow())[0]}`);
   await p.click('#hearT'); await chips.nth(1).click();
-  await p.mouse.click(chart.x + 200, chart.y + 200); const rest = await at();
-  await p.click('#clear'); check(await pick() === '' && await p.isHidden('#box') && Math.abs(await at() - rest) < 0.11, `✕ clears it, slider stays: ${await at()}`);
+  await p.mouse.click(chart.x + 200, chart.y + 200);
+  // The slider is moved: Play starts there, inside the green part, before it or after it, with Loop on or off.
+  const from = async (what) => { await p.click('#hearT'); await idle(700); const v = await at(); await p.click('#hearT'); return [v, what]; };
+  for (const on of [true, false]) { if ((await p.getAttribute('#loop', 'aria-pressed') === 'true') !== on) await p.click('#loop'); for (const x of [40, 150, 290]) { await p.mouse.click(chart.x + x, chart.y + 200); const want = await at(), [v] = await from(); check(v >= want - 0.05 && v < want + 1, `Loop ${on ? 'on' : 'off'}, green part, slider moved to ${want}: plays from ${v}`); } }
+  const rest = await at(); await p.click('#clear'); check(await pick() === '' && await p.isHidden('#box') && Math.abs(await at() - rest) < 0.11, `✕ clears it, slider stays: ${await at()}`);
 await drag('#gdot', -40); const go = await at(); await p.click('#hearT'); await idle(300); check(await at() >= go && await at() < go + 0.8, `Play starts from the white slider: ${go}, ${await at()}`); await p.click('#hearT');
   // The song plays on through the yellow part.
   await drag('#gdot', 30); const [a2, z2] = await yellow(); await drag('#gdot', 700, 5000); const e = await at(); check(e > z2 - 2, `near the end of the yellow part: ${e} of ${z2}`);
@@ -54,8 +57,12 @@ await drag('#gdot', -40); const go = await at(); await p.click('#hearT'); await 
   await drag('#gdot', 60); check(await playing() && await inside(), `also on the graph: ${await at()}`);
   await p.click('#hearT'); const q = await at(); await idle(300); check(!(await playing()) && Math.abs(await at() - q) < 0.3, 'pauses'); // Loop switched on along the way: back round at the end of the yellow part.
   await p.click('#hearT'); await idle(300); await p.click('#loop'); const [ly, lz] = await yellow(); await drag('#gdot', 700, 5000); await idle(2500); check(await playing() && (await yellow())[0] === ly && await at() < lz - 5, `Loop on while playing: ${await at()} in ${ly} to ${lz}`); await p.click('#hearT');
+  // Loop on without a selection, slider dragged on the graph and on the track.
+  await drag('#gdot', -80); { const want = await at(); await p.click('#hearT'); await idle(600); const v = await at(); check(v >= want - 0.05 && v < want + 1, `Loop on, dragged on the graph to ${want}: plays from ${v}`); await p.click('#hearT'); }
+  await drag('#dot', -45); await settled(); { const want = await at(); await p.click('#hearT'); await idle(600); const v = await at(); check(v >= want - 0.05 && v < want + 1, `dragged on the track to ${want}: plays from ${v}`); await p.click('#hearT'); }
   await p.focus('#dot'); const k = await at(); await p.keyboard.press('PageUp'); await settled(); check(await at() > k + 25 && await inside(), 'keys work');
   // Yellow handles.
+  await p.evaluate(() => { document.getElementById('reel').scrollLeft += 80; }); await idle(200);      // swipe the handle into view
   const [a4, z4] = await yellow(); await drag('#g1', 60); await status('Ready'); const [a5, z5] = await yellow(); check(z5 - a5 > z4 - a4 && z5 - a5 <= 30.1 && await inside(), `yellow handle: ${(z4 - a4).toFixed(1)} to ${(z5 - a5).toFixed(1)} s`); await shot('long');
   check(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth) && !errors.length, 'fits the screen, no errors ' + errors.join());
   await b.close(); server.close();
