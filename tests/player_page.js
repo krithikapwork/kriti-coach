@@ -64,6 +64,13 @@ await drag('#gdot', -40); const go = await at(); await p.click('#hearT'); await 
   // Yellow handles.
   await p.evaluate(() => { document.getElementById('reel').scrollLeft += 80; }); await idle(200);      // swipe the handle into view
   const [a4, z4] = await yellow(); await drag('#g1', 60); await status('Ready'); const [a5, z5] = await yellow(); check(z5 - a5 > z4 - a4 && z5 - a5 <= 30.1 && await inside(), `yellow handle: ${(z4 - a4).toFixed(1)} to ${(z5 - a5).toFixed(1)} s`); await shot('long');
+  const see = async () => { await p.evaluate(() => { const r = document.getElementById('reel'); r.scrollLeft += document.getElementById('g1').getBoundingClientRect().x - 150; }); await idle(250); };
+  // A yellow handle moves only itself: 30 s at most, no racing at the side, and a click after letting go does nothing.
+  await see(); const [h0, h1] = await yellow(); await drag('#g1', 170); await settled(); const [i0, i1] = await yellow(); check(i0 === h0 && i1 - i0 > 29.8 && i1 - i0 < 30.1, `the right handle stops at 30 s, the left one stays: ${h0} to ${h1}, then ${i0} to ${i1}`);
+  await see();
+  { const [x, y] = await middle('#g1'); await p.mouse.move(x + 6, y); await p.mouse.down(); for (let k = 1; k <= 8; k++) await p.mouse.move(x + 6 - k * 10, y); await p.mouse.up(); await settled(); await idle(300); const [j0, j1] = await yellow(); check(j0 === i0 && Math.abs(i1 - j1 - 80 / 6) < 0.6, `and goes exactly where it is let go: ${j0} to ${j1}`); }
+  // One thing at a time.
+  await p.click('#hearT'); await idle(300); check(await p.isDisabled('#go') && await p.isDisabled('#hearMe'), 'Start waits while the song plays'); await p.click('#hearT'); await idle(200); check(!(await p.isDisabled('#go')), 'and is back after Stop');
   check(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth) && !errors.length, 'fits the screen, no errors ' + errors.join());
   await b.close(); server.close();
 })().catch((e) => { console.log('FAIL', e.message.slice(0, 400)); process.exit(1); });

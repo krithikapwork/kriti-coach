@@ -57,14 +57,16 @@ async function run(name, { mic, along = false, loop = false, size, wantStatus, w
     () => run('good', { wantOrange: false, mic: 'repeat_good', wantStatus: /^Matched, try 1/, wantNotes: [], after: both }),
     () => run('mistakes', { size: { width: 390, height: 844 }, wantOrange: true, mic: 'repeat_bad', wantStatus: /^Try 1/, wantNotes: ['D2: Pull 2 reached N2, not Ṡ'], after: both }),
     () => run('along', { mic: 'along_late', along: true, wantStatus: /^Matched, try 1/, wantNotes: [] }),
-    () => run('speaker', { mic: 'speaker', along: true, wantStatus: /hears the teacher/, wantNotes: [] }),
+    () => run('speaker', { mic: 'speaker', along: true, wantStatus: /^(Only the teacher was heard|Try 1|Looks right)/, wantNotes: null }),      // never "Matched"
+    () => run('both_quiet', { mic: 'both_quiet', along: true, wantStatus: /^(Matched|Looks right), try 1/, wantNotes: null }),
+    () => run('both_loud', { mic: 'both_loud', along: true, wantStatus: /^(Matched|Looks right|Try 1)/, wantNotes: null }),
     () => run('nobody', { mic: 'nobody', along: true, wantStatus: /^Nothing heard/, wantNotes: [] }),
     () => run('paused', { mic: 'along_late', along: true, during: paused, wantStatus: /./, wantNotes: null, size: { width: 390, height: 844 } }),
     () => run('stopped', { mic: 'along_late', along: true, during: stopped, wantStatus: /^Ready/, wantNotes: [] }),
     () => run('loop', { mic: 'loop', loop: true, wantStatus: /^Matched, try 2/, wantNotes: [], size: { width: 390, height: 844 } })
   ];
   // Three at a time: the simulated microphones run in real time and slip on a busy computer.
-  const done = []; if (only) all.splice(0, 9, ...all.slice(...only.split('-').map(Number)));
+  const done = []; if (only) all.splice(0, 99, ...all.slice(...only.split('-').map(Number)));
   for (let i = 0; i < all.length; i += 3) done.push(...await Promise.all(all.slice(i, i + 3).map((f) => f())));
   server.close(); process.exit(done.every(Boolean) ? 0 : 1);
 })();

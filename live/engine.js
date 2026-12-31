@@ -401,6 +401,30 @@
     share.heard = share(0, len) >= 0.34 && share.agree + share(0, len) >= 1.06;      // short clips can agree by chance
     return share;
   }
+  // Take the teacher's sound, as it came in from the speaker, out of the recording. In short overlapping pieces, because a
+  // device can drop a sliver of sound; each moment uses the pieces that explain it best. Returns what is left and `share`,
+  // the part (0 to 1) of the sound between two samples that was the teacher.
+  function removeTeacher(mic, played, seconds = 2) {
+    const len = Math.min(mic.length, played.length), size = Math.min(len, Math.round(seconds * SR)), block = 800;
+    const left = new Float64Array(len), gone = new Float64Array(len), sum = new Float64Array(len);
+    for (let a = 0; len; a += size >> 1) {
+      a = Math.min(a, len - size); const pre = Math.max(0, a - (SR >> 1)), x = filterShare(mic.subarray(pre, a + size), played.subarray(pre, a + size));
+      if (x.m) for (let b = a; b < a + size; b += block) {
+        const end = Math.min(a + size, b + block); let e = 1e-9;
+        for (let i = b; i < end; i++) e += (x.m[i - pre] - x.hr[i - pre]) ** 2;
+        const w = (0.02 + Math.sin(Math.PI * Math.min(1, (b + block / 2 - a) / size))) / e ** 2;
+        for (let i = b; i < end; i++) { left[i] += w * (x.m[i - pre] - x.hr[i - pre]); gone[i] += w * x.hr[i - pre]; sum[i] += w; }
+      }
+      if (a + size >= len) break;
+    }
+    const y = new Float32Array(len), all = new Float64Array(len + 1), rest = new Float64Array(len + 1); let v = 0;
+    for (let i = 0; i < len; i++) {
+      const d = sum[i] ? left[i] / sum[i] : mic[i] - (i ? 0.95 * mic[i - 1] : 0), g = sum[i] ? gone[i] / sum[i] : 0;
+      y[i] = v = d + 0.95 * v; all[i + 1] = all[i] + (d + g) ** 2; rest[i + 1] = rest[i] + d * d;
+    }
+    const share = (a, b) => { a = Math.max(0, Math.min(len, a)); b = Math.max(a, Math.min(len, b)); const t = all[b] - all[a]; return t > 0 ? Math.max(0, 1 - (rest[b] - rest[a]) / t) : 0; };
+    return { y, share };
+  }
   function filterShare(mic, played, { taps = 2048, from = -0.05, to = 0.8 } = {}) {
     const len = Math.min(mic.length, played.length), none = Object.assign(() => 0, { lag: 0 });
     let n = 1; while (n < len + SR) n <<= 1;
@@ -440,7 +464,7 @@
     const all = new Float64Array(len + 1), left = new Float64Array(len + 1);
     for (let i = 0; i < len; i++) { all[i + 1] = all[i] + m[i] ** 2; left[i + 1] = left[i] + (m[i] - hr[i]) ** 2; }
     const share = (a, b) => { a = Math.max(0, Math.min(len, a)); b = Math.max(a, Math.min(len, b)); const t = all[b] - all[a]; return t > 0 ? Math.max(0, 1 - (left[b] - left[a]) / t) : 0; };
-    share.lag = lag + (taps >> 2); return share;
+    share.lag = lag + (taps >> 2); share.m = m; share.hr = hr; return share;
   }
 
   // A guess at Sa. People confirm it, because Sa and Pa are easily confused.
@@ -456,5 +480,5 @@
     return low * 2 ** ((((pc - base) % 1200 + 1200) % 1200) / 1200);
   }
 
-  root.Veena = { SR, HOP, DT, CFG, track, pitchNow, filled, segment, compare, suggestSa, speakerShare, oneString, markTalam, mainRange, swaraName, median, activeRange };
+  root.Veena = { SR, HOP, DT, CFG, track, pitchNow, filled, segment, compare, suggestSa, speakerShare, removeTeacher, oneString, markTalam, mainRange, swaraName, median, activeRange };
 })(typeof window === 'undefined' ? globalThis : window);

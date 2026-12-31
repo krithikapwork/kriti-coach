@@ -1,6 +1,6 @@
 {
   const V = window.Veena, $ = (id) => document.getElementById(id), RATE = 32000, DT = V.DT;
-  const S = { y: null, name: '', from: 0, len: 12, teacher: null, sa: 146.8, mySa: null, segs: [], a: 0, b: 0, take: null, live: null, head: null, run: 0, phase: '', speed: 100, sel: false, stale: false, playing: false, paused: false, moved: false, turn: 0, el: null, noTalam: true, zoom: 1 };
+  const S = { y: null, name: '', from: 0, len: 12, teacher: null, sa: 146.8, mySa: null, segs: [], a: 0, b: 0, take: null, live: null, head: null, run: 0, phase: '', speed: 100, sel: false, stale: false, playing: false, paused: false, moved: false, hands: false, tries: 0, turn: 0, el: null, noTalam: true, zoom: 1 };
   const off = (s) => S.noTalam && s.talam;      // a talam string, hidden and not marked
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   const status = (t) => { $('status').textContent = t; };
@@ -46,7 +46,8 @@
   }
   // The whole song. The white slider is its place, shown on the track and on the graph alike.
   const song = new Audio();
-  const setPlaying = (on) => { S.playing = on; const busy = on || !!S.phase; $('hearT').querySelector('path').setAttribute('d', busy ? 'M6 6h12v12H6z' : 'M7 4.5v15l12-7.5z'); $('hearT').lastChild.textContent = busy ? 'Stop' : 'Play'; $('hearT').disabled = !busy && (S.stale || !S.segs.length); };
+  const setPlaying = (on) => { S.playing = on; const busy = on || !!S.phase; $('hearT').querySelector('path').setAttribute('d', busy ? 'M6 6h12v12H6z' : 'M7 4.5v15l12-7.5z'); $('hearT').lastChild.textContent = busy ? 'Stop' : 'Play'; $('hearT').disabled = !busy && (S.stale || !S.segs.length);
+    $('go').disabled = !S.phase && (on || S.stale || !S.segs.length); $('hearMe').disabled = !S.hands && (busy || S.stale || !S.take); $('hearMe').lastChild.textContent = S.hands ? 'Next' : 'Me'; };      // one thing at a time
   let starting = null, held = null;      // the place under the finger while a slider is dragged
   const total = () => S.y.length / RATE, spot = () => (S.head !== null ? S.from + S.head : held ?? song.currentTime);
   const pauseSong = () => song.pause();
@@ -87,7 +88,7 @@
     from = Math.max(0, Math.min(last, from));
     if (Math.abs(from - S.from) < 0.02) return;
     S.from = from; S.stale = true; S.sel = false; S.take = S.live = null; $('wide').classList.add('stale');
-    $('go').disabled = $('hearMe').disabled = true; setPlaying(S.playing); drawOver(); load();
+    setPlaying(S.playing); drawOver(); load();
   }
   async function load() {
     if (loading) return; loading = true;
@@ -268,10 +269,11 @@
     }));
     if (keep !== undefined) box.children[keep]?.focus({ preventScroll: true });
     $('wide').classList.toggle('stale', S.stale); drawBox(); mark();
-    $('hearMe').disabled = !S.take; $('go').disabled = S.stale || !S.segs.length; setPlaying(S.playing);
+    setPlaying(S.playing);
     const list = shownTake() ? S.take.results.map((r, i) => ({ r, i })).filter((x) => x.r) : [], bad = list.filter((x) => x.r.issues.length);
     $('hint').hidden = !!list.length;
     $('score').textContent = !list.length ? '' : S.take.same ? list.length - bad.length + ' of ' + list.length + ' right' : 'Very different. Check My Sa.';
+    if (list.length && S.take.mixed) { const e = document.createElement('small'); e.textContent = 'The teacher was loud, so this is less sure.'; $('score').append(e); }
     const shown = S.allNotes ? bad : bad.slice(0, 4);
     $('notes').replaceChildren(...shown.map(({ r, i }) => note(i, r)));
     $('more').hidden = shown.length === bad.length; $('more').textContent = 'Show all ' + bad.length;
@@ -292,8 +294,8 @@
   // ---- Green box: a smaller part of the graph ----
   const swaras = () => S.segs.map((s, i) => i).filter((i) => !off(S.segs[i]));
   function drawBox() {
-    const W = $('wide').clientWidth, on = S.sel && S.segs.length > 0;
-    for (const id of ['box', 'dim0', 'dim1', 'b0', 'b1', 'clear']) $(id).hidden = !on;
+    const W = $('wide').clientWidth, on = (S.sel || S.hands) && S.segs.length > 0;
+    for (const id of ['box', 'dim0', 'dim1', 'b0', 'b1', 'clear']) $(id).hidden = !on || (S.hands && id.length !== 3 && id.length !== 4);
     [...$('names').children].forEach((b, i) => { const in_ = on && i >= S.a && i <= S.b; b.classList.toggle('in', in_); b.setAttribute('aria-pressed', in_); });
     if (!on) return;
     const x0 = S.segs[S.a].start * DT / S.len * W, x1 = S.segs[S.b].end * DT / S.len * W;
@@ -334,9 +336,15 @@
   }
   const listen = () => { mic.n = 0; mic.raw = []; mic.pos = 0; mic.on = true; };
   const closeMic = () => { if (mic) { mic.on = false; mic.guide.pause(); mic.stream.getTracks().forEach((t) => t.stop()); mic.ctx.close(); mic = null; } };
-  // Is the teacher coming back in through the speaker? Then a match would mean nothing.
-  const HEADPHONES = 'The microphone hears the teacher. Use headphones.';
-  const speaker = () => { const s = V.speakerShare(mic.y.slice(0, mic.n), mic.played.slice(0, mic.n)); s.much = s.heard && s(0, mic.n) > 0.15; return s; };
+  // Playing along through the speaker, the microphone hears the teacher too. That sound is taken out, and only what is left
+  // is marked. ALONE: so much of it is the teacher that nobody was playing. MIXED: enough to make the marks less sure.
+  const ALONE = 0.86, MIXED = 0.5, ONLY = 'Only the teacher was heard';
+  const lately = () => { const from = Math.max(0, mic.n - 4 * V.SR), a = mic.y.slice(from, mic.n), s = V.speakerShare(a, mic.played.slice(from, mic.n)); return s(0, a.length) >= 0.8; };
+  function own() {
+    const y = mic.y.slice(0, mic.n), played = mic.played.slice(0, mic.n), s = V.speakerShare(y, played);
+    if (!s.heard) return null;      // headphones, or too quiet to matter
+    const o = V.removeTeacher(y, played); o.all = o.share(0, y.length); o.mixed = o.all > MIXED; return o;
+  }
   // Newly heard frames, as pitches in Hz (NaN when quiet or unclear).
   function* heard(from) {
     for (let f = from; f * V.HOP + 400 < mic.n; f++) {
@@ -391,7 +399,7 @@
     }
   }
   const frame = () => new Promise((r) => { const t = setTimeout(r, 60); requestAnimationFrame(() => { clearTimeout(t); r(); }); });
-  function stop() { if (starting !== null) { if (held === starting) { held = null; song.currentTime = starting; } starting = null; } if (S.head !== null) song.currentTime = S.from + S.head; S.run++; S.turn++; S.paused = false; S.el = null; S.phase = ''; setPlaying(false); audio.pause(); mine.pause(); pauseSong(); closeMic(); S.live = S.head = null; $('go').textContent = 'Start'; }
+  function stop() { if (S.hands) { S.hands = false; S.head = null; if (!S.stale && S.segs[S.a]) { song.currentTime = S.from + S.segs[S.a].start * DT; S.moved = true; } clearBox(); } if (starting !== null) { if (held === starting) { held = null; song.currentTime = starting; } starting = null; } if (S.head !== null) song.currentTime = S.from + S.head; S.run++; S.turn++; S.paused = false; S.el = null; S.phase = ''; setPlaying(false); audio.pause(); mine.pause(); pauseSong(); closeMic(); S.live = S.head = null; $('go').textContent = 'Start'; }
   const mine = new Audio();
   async function play(el, t0, t1, rate, run, each) {
     el.pause(); el.preservesPitch = true; el.playbackRate = rate; el.currentTime = t0;
@@ -403,7 +411,35 @@
     if (run === S.run) S.el = null;
     el.pause();
   }
-  async function cycle() {
+  // Take turns without touching anything: the song goes by in phrases of about 5 seconds that end between swaras. A yellow
+  // part of 8 seconds or less is one phrase, so its size sets the size of the phrases.
+  const cut = () => { const s = S.segs[S.segs.length - 1]; return S.segs.length > 1 && S.from + S.len < total() - 0.1 && s.end * DT > S.len - 0.15 && s.start * DT > 1; };      // the last swara goes on past the yellow part
+  function phrase(a) {
+    const last = S.segs.length - 1 - (cut() ? 1 : 0), t = (i) => S.segs[i].end * DT - S.segs[a].start * DT; let best = last, score = -Infinity;
+    if (last <= a) { S.a = S.b = a; return; }
+    if (S.len > 8 && t(last) > 6.5) for (let i = a; i < last; i++) {
+      const d = t(i), s = Math.min(1, S.segs[i].end * DT - S.segs[i].start * DT) - Math.abs(d - 5) * 0.3 - (t(last) - d < 2 ? 5 : 0) - (d < 2.5 ? 5 : 0);
+      if (s > score) { score = s; best = i; }
+    }
+    S.a = a; S.b = best;
+  }
+  async function next(alive) {
+    for (let guard = 0; guard < 200; guard++) {
+      if (S.b < S.segs.length - 1 - (cut() ? 1 : 0)) phrase(S.b + 1);
+      else {
+        if (S.from + S.len > total() - 0.1) return false;
+        const t = cut() && S.b < S.segs.length - 1 ? S.from + S.segs[S.segs.length - 1].start * DT : S.from + S.len;
+        S.from = Math.min(t, total() - S.len); S.stale = true; S.take = S.live = null; $('wide').classList.add('stale'); drawOver(); load();
+        while (S.stale) { await frame(); if (!alive()) return false; }
+        const r = $('reel'), x = S.from / total() * $('strip').clientWidth - r.scrollLeft; if (x < 0 || x + S.len * SCALE > r.clientWidth - 20) r.scrollLeft += x - 30;
+        const i = S.segs.findIndex((s) => s.start * DT >= t - S.from - 0.05); S.b = S.segs.length - 1; if (i < 0) continue;
+        phrase(i);
+      }
+      if (S.segs.slice(S.a, S.b + 1).some((s) => !off(s))) return true;
+    }
+    return false;
+  }
+  async function cycle(skip) {
     const run = ++S.run, alive = () => run === S.run;
     audio.pause(); mine.pause(); pauseSong();
     $('go').textContent = 'Pause'; S.phase = 'wait'; render(); status('Allow the microphone');
@@ -412,15 +448,16 @@
       clearBox(); const at = (song.currentTime - S.from) / DT, i = S.segs.findIndex((s) => s.end > at + 5);
       if (S.moved && i > 0) S.a = i;
     }
-    S.moved = false;
-    let n = 0;
+    S.moved = false; S.hands = !along() && !S.sel;
+    let n = 0, silent = 0;
+    const over = (say) => { stop(); render(); status(say); };      // the end of the song
+    if (S.hands) { if (skip) [S.a, S.b] = skip; else phrase(S.a); if (skip && !(await next(alive))) { if (alive()) over('End of the song'); return; } render(); }
     try {
       while (alive()) {
         await unpaused(run); if (!alive()) return;
         n++; $('go').textContent = 'Pause';
         const t0 = S.segs[S.a].start * DT, t1 = S.segs[S.b].end * DT, together = along(), rate = speed(), want = (t1 - t0) / rate;
-        let done = 0, start = -1, lastHeard = 0, voiced = 0, over = false, check = 4, echo = null;
-        const teacherOnly = () => { stop(); S.take = null; render(); status(HEADPHONES); };
+        let done = 0, start = -1, lastHeard = 0, voiced = 0, ended = false, check = 4, echo = null;
         const pull = () => {
           for (const f of heard(done)) {
             if (!isNaN(f)) { if (start < 0) start = done; lastHeard = done; voiced++; }
@@ -435,12 +472,12 @@
           const live = S.live; if (n === 1) S.live = [];   // no colours until the first check has passed
           await play(mic.guide, t0, t1, rate, run, (t) => {
             const now = S.live; S.live = live; pull(); S.live = now;
-            if (done * DT > check) { check = Infinity; if (start >= 0 && speaker().much) { teacherOnly(); return; } S.live = live; }
+            if (done * DT > check) { if (start >= 0 && !lately()) { check = Infinity; S.live = live; } else check += 3; }      // no colours for the teacher's own sound
             show(t);
           });
           if (!alive()) return;
           await wait(400); if (!alive()) return; pull(); status('Checking…'); await frame(); if (!alive()) return;
-          echo = speaker(); if (start >= 0 && echo.much) { teacherOnly(); return; }
+          if (start >= 0) echo = own(); if (echo?.all >= ALONE) { stop(); S.take = null; render(); status(ONLY); return; }
         } else {
           S.phase = 'teacher'; status('Teacher'); S.live = null; render();
           await play(audio, t0, t1, rate, run, show);
@@ -448,44 +485,52 @@
           await wait(250); if (!alive()) return;
           S.phase = 'you'; status('Your turn, try ' + n); $('go').textContent = 'Done'; S.live = []; recent.length = 0; listen(); S.finish = false;
           const began = performance.now();
-          while (alive() && !over) {
+          while (alive() && !ended) {
             await frame(); if (!alive()) return; pull();
             const t = start < 0 ? 0 : (done - start) * DT, quiet = (done - lastHeard) * DT;
             show(Math.min(t1, t0 + t * rate));
-            over = S.finish || (start < 0 ? performance.now() - began > 12000 : (quiet > 1 && t > 0.8 * want) || quiet > 4 || t > 1.5 * want + 1.5);
+            ended = S.finish || (start < 0 ? performance.now() - began > 12000 : (quiet > 1 && t > 0.8 * want) || quiet > 4 || t > 1.5 * want + 1.5);
           }
           if (!alive()) return;
         }
         mic.on = false; $('go').textContent = 'Pause'; S.live = S.head = null; mark(true);
+        if (S.hands && (start < 0 || voiced < Math.min(20, 0.2 * want / DT)) && !silent++) { S.phase = 'wait'; status('Nothing heard. Once more'); await wait(1500); continue; }
         if (start < 0 || voiced < Math.min(20, 0.2 * want / DT)) { stop(); S.take = null; render(); status('Nothing heard'); return; }
         S.phase = 'wait'; const good = grade(echo);
-        if (good) { stop(); render(); status('Matched, try ' + n); return; }
-        render(); status('Try ' + n);
-        if (!looping()) { stop(); render(); status('Try ' + n); return; }
+        if (S.hands) {
+          silent = 0; render(); status(good ? 'Matched' : tried(n)); await wait(good ? 1200 : 2200); if (!alive()) return; await unpaused(run); if (!alive()) return;
+          if (good || !looping()) { const say = good ? 'Matched, try ' + n : tried(n); n = 0; if (!(await next(alive))) { if (alive()) over(say); return; } }
+          continue;
+        }
+        if (good) { stop(); render(); status(S.take.mixed ? 'Looks right, try ' + n : 'Matched, try ' + n); return; }
+        render(); status(tried(n));
+        if (!looping()) { stop(); render(); status(tried(n)); return; }
         S.phase = 'wait'; await wait(2200);
       }
     } catch (e) { if (alive()) { stop(); render(); status('Something went wrong: ' + e.message); } }
   }
+  const tried = (n) => { const k = S.take.results.slice(S.take.a, S.take.b + 1).filter((x) => x?.issues.length).length; return 'Try ' + n + (k ? ', ' + k + ' to fix' : ''); };
   function grade(echo) {
-    const y = mic.y.slice(0, mic.n), raw = new Float32Array(mic.raw.reduce((n, d) => n + d.length, 0));
+    const y = echo ? echo.y : mic.y.slice(0, mic.n), raw = new Float32Array(mic.raw.reduce((n, d) => n + d.length, 0));
     let o = 0; for (const d of mic.raw) { raw.set(d, o); o += d.length; }
     player(mine, raw, mic.ctx.sampleRate);
-    const all = S.segs.map(() => null);
+    const before = S.hands && S.take?.results.length === S.segs.length ? S.take : null, all = before ? before.results.slice() : S.segs.map(() => null); S.tries++;      // hands-free, the marks add up
+    for (let i = S.a; i <= S.b; i++) all[i] = null;
     try {
       const st = V.track(y), segs = S.segs.slice(S.a, S.b + 1), r = V.compare(S.teacher, S.sa, st, S.mySa, { segments: segs, k: +$('strict').value });
-      const lines = [];
+      const lines = before ? before.lines.filter((l) => l.i < S.a || l.i > S.b) : [];
       r.results.forEach((x, i) => {
-        if (echo?.heard && x.span && echo(x.span[0] * V.HOP, x.span[1] * V.HOP) > 0.3) { x.issues = [['missed', 'not heard']]; }
+        if (echo && x.span && echo.share(x.span[0] * V.HOP, x.span[1] * V.HOP) > 0.9) { x.issues = [['missed', 'not heard']]; }
         if (off(segs[i])) return;
         if (S.noTalam) x.issues = x.issues.filter((q) => q[0] !== 'extra' || !/^extra \.*S'*$/.test(q[1]));      // the student's own talam strings
-        all[S.a + i] = x;
+        all[S.a + i] = x; x.turn = S.tries;
         if (!x.span) return;
         const pts = [];
         for (let f = x.span[0]; f < x.span[1]; f++) { const w = r.warp[f - r.studentStart]; pts.push(isNaN(st.f0[f]) || w === undefined ? null : [(r.teacherStart + w) * DT, r.cents[f]]); }
-        lines.push({ ok: !x.issues.length, pts });
+        lines.push({ i: S.a + i, ok: !x.issues.length, pts });
       });
-      S.allNotes = false; S.take = { results: all, lines, a: S.a, b: S.b, same: r.samePhrase };
-      return all.every((x) => !x || !x.issues.length);
+      S.allNotes = false; S.take = { results: all, lines, a: S.a, b: S.b, same: r.samePhrase, mixed: !!echo?.mixed };
+      return all.slice(S.a, S.b + 1).every((x) => !x || !x.issues.length);
     } catch (e) {
       S.segs.forEach((_, i) => { if (i >= S.a && i <= S.b && !off(S.segs[i])) all[i] = { issues: [['unclear', 'not clear enough to judge']] }; });
       S.take = { results: all, lines: [], a: S.a, b: S.b, same: true };
@@ -522,7 +567,7 @@
   }
   $('hearT').onclick = () => { if (S.playing || S.phase) { stop(); render(); status('Ready'); } else playOn(); };
   // Play the part of the last try that belongs to the chosen swaras.
-  $('hearMe').onclick = () => { const s = S.take.results.slice(S.a, S.b + 1).filter((r) => r?.span).map((r) => r.span); if (s.length) hear(mine, s[0][0] * DT, s[s.length - 1][1] * DT, 1); };
+  $('hearMe').onclick = () => { if (S.hands) { const at = [S.a, S.b]; stop(); cycle(at); return; } const s = S.take.results.slice(S.a, S.b + 1).filter((r) => r?.span && r.turn === S.tries).map((r) => r.span); if (s.length) hear(mine, s[0][0] * DT, s[s.length - 1][1] * DT, 1); };
   $('clear').onclick = () => { if (S.phase || !audio.paused || !mine.paused) { stop(); status('Ready'); } clearBox(); render(); };
   // From 50% to 100% in steps of 10. A change during practice applies from the next playing.
   const setSpeed = (v) => { setTimeout(() => { song.playbackRate = audio.playbackRate = speed(); }); S.speed = Math.max(50, Math.min(100, v)) || 100; $('rate').textContent = S.speed + '%'; $('slower').disabled = S.speed === 50; $('faster').disabled = S.speed === 100; };
@@ -533,7 +578,7 @@
   $('talam').onclick = () => { setTalam(!S.noTalam); S.take = null; save(); render(); };
   $('more').onclick = () => { S.allNotes = true; render(); };
   $('loop').onclick = () => { const on = !looping(); $('loop').setAttribute('aria-pressed', on); };
-  const mode = (on) => { if (S.phase) { stop(); render(); } $('along').setAttribute('aria-pressed', on); $('turns').setAttribute('aria-pressed', !on); status(on ? 'Use headphones' : 'Ready'); };
+  const mode = (on) => { if (S.phase) { stop(); render(); } $('along').setAttribute('aria-pressed', on); $('turns').setAttribute('aria-pressed', !on); status('Ready'); };
   $('along').onclick = () => mode(true); $('turns').onclick = () => mode(false);
   const sheet = $('sheet'), offerSa = () => { const s = under(); $('setSa').hidden = !s; if (s) $('setSa').textContent = 'Use ' + pretty(s.name); };
   $('gear').onclick = () => { if (S.phase) { stop(); status('Ready'); } sheet.showModal(); render(); offerSa(); };
@@ -604,40 +649,44 @@
   $('view').addEventListener('touchend', () => { pinch = null; });
   $('view').addEventListener('wheel', (e) => { if (!e.ctrlKey) return; e.preventDefault(); zoom(S.zoom * Math.exp(-e.deltaY / 150), e.clientX - $('view').getBoundingClientRect().left); }, { passive: false });
   // Near the side of a scrolling area, a drag brings more of it in.
-  const nudge = (area, finger, then) => setInterval(() => {
-    const s = $(area), r = s.getBoundingClientRect(), e = finger(), by = e.clientX > r.right - 24 ? 6 : e.clientX < r.left + 24 ? -6 : 0, was = s.scrollLeft;
-    if (!by || e.type !== 'pointermove') return; s.scrollLeft += by; if (s.scrollLeft !== was) then();
+  const nudge = (area, finger, then, from) => setInterval(() => {
+    const s = $(area), r = s.getBoundingClientRect(), e = finger(), was = s.scrollLeft; let by = e.clientX > r.right - 24 ? 6 : e.clientX < r.left + 24 ? -6 : 0;
+    if (!by || e.type !== 'pointermove') return;
+    if (from !== undefined) { if ((e.clientX - from) * by < 60) return; by = Math.sign(by) * 1.5; }      // a yellow handle: gently, and only when pulled that way
+    s.scrollLeft += by; if (s.scrollLeft !== was) then();
   }, 16);
   // On the track: drag a yellow handle, or drag inside the yellow part to move it. Anywhere else a swipe scrolls and a tap goes there.
-  let grab = null;
+  let grab = null, letGo = false;
   const seconds = (e) => { const r = $('strip').getBoundingClientRect(); return Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * total(); };
   const portion = (a, b, held) => {
     const d = total();
-    if (held === 'g0') { a = Math.max(0, Math.min(a, b - 1)); b = Math.min(b, a + 30); }
-    else if (held === 'g1') { b = Math.min(d, Math.max(b, a + 1)); a = Math.max(a, b - 30); }
+    if (held === 'g0') a = Math.max(0, b - 30, Math.min(a, b - 1));      // the other handle never moves
+    else if (held === 'g1') b = Math.min(d, a + 30, Math.max(b, a + 1));
     else { const n = b - a; a = Math.max(0, Math.min(d - n, a)); b = a + n; }
     S.from = a; S.len = b - a; S.stale = true; $('wide').classList.add('stale');
     if (held === 'sel') song.currentTime = a; else song.currentTime = Math.max(a, Math.min(b - 0.05, song.currentTime));
     drawOver();
   };
 
+  $('reel').addEventListener('pointerdown', () => { letGo = false; }, true);
   $('strip').onpointerdown = (e) => {
     if (!S.y || e.button || !['g0', 'g1', 'sel'].includes(e.target.id)) return;
     grab = { held: e.target.id, t: seconds(e), x: e.clientX, a: S.from, b: S.from + S.len, finger: e, moved: false }; $('strip').setPointerCapture(e.pointerId);
-    grab.edge = nudge('reel', () => grab.finger, () => pull());
+    grab.edge = nudge('reel', () => grab.finger, () => pull(), grab.x);
   };
   const pull = () => {
     const by = seconds(grab.finger) - grab.t;
     if (!grab.moved) { if (Math.abs(grab.finger.clientX - grab.x) < 5) return; grab.moved = true; stop(); render(); status(''); }
     portion(grab.a + (grab.held === 'g1' ? 0 : by), grab.b + (grab.held === 'g0' ? 0 : by), grab.held);
+    status(grab.held !== 'sel' && S.len > 29.95 ? '30 s at most' : '');
   };
   $('strip').onpointermove = (e) => { if (grab) { grab.finger = e; pull(); } };
   $('strip').onpointerup = $('strip').onpointercancel = (e) => {
-    if (!grab) return; const g = grab; grab = null; clearInterval(g.edge);
+    if (!grab) return; const g = grab; grab = null; clearInterval(g.edge); if (g.moved) letGo = true;
     if (g.moved) useWindow(true); else if (e.type === 'pointerup' && g.held === 'sel') tap(g.t - S.from);
   };
   $('reel-in').onclick = (e) => {
-    if (!S.y || !['over', 'strip', 'seek', 'reel-in'].includes(e.target.id)) return;
+    if (!S.y || letGo || !['over', 'strip', 'seek', 'reel-in'].includes(e.target.id)) return;      // letting go of a handle is not a tap
     const t = Math.min(total() - 0.05, seconds(e)), on = S.playing; if (t >= S.from && t < S.from + S.len) { tap(t - S.from); return; }
     stop(); portion(t, t + S.len, 'sel'); useWindow(true); song.currentTime = t; mark(true); if (on) playOn();
   };

@@ -27,6 +27,14 @@ def main(folder):
     room[0] = 1
     heard = np.convolve(np.tanh(2 * render(DHA)), room).astype(np.float32)
     save("speaker", rest(2.1), 0.3 * heard / np.abs(heard).max(), rest(20))
+    # A player and the speaker together, the speaker half as loud and just as loud.
+    sound = np.concatenate([heard, np.zeros(len(other))])[: len(other)]
+    level = lambda x: np.sqrt(np.mean(x**2))
+    for name, k in (("both_quiet", 0.5), ("both_loud", 1.0)):
+        early = np.concatenate([sound[int(0.1 * SR):], np.zeros(int(0.1 * SR))])      # the player comes in 0.1 s after the teacher
+        save(name, rest(1.9), (sound * k * level(other) / level(sound))[: int(0.1 * SR)].astype(np.float32), (other + early * k * level(other) / level(sound)).astype(np.float32), rest(20))
+    # A longer song for hands-free turns.
+    save("song", *[x for _ in range(5) for x in (render(DHA)[: int(3.55 * SR)],)])
     save("nobody", rest(40))
     save("loop", rest(length + 1.5), bad, rest(1 + 2.2 + length + 1.5), good, rest(20))
 
