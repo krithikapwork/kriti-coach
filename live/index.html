@@ -45,8 +45,9 @@ h1{margin:0;font-size:24px;line-height:1.1;font-weight:600}
 .knob::before{content:"";position:absolute;left:var(--k);top:8px;width:22px;height:44px;margin-left:-11px;border-radius:11px;background:#8fe3a0}
 .knob::after{content:"";position:absolute;left:var(--k);top:22px;width:2px;height:16px;margin-left:-1px;background:#123d1c}
 #score small{display:block;font-size:15px;font-weight:400;color:#f0cdd6}#scroll{overflow-x:auto;overflow-y:hidden}html,#scroll{scrollbar-width:none}html::-webkit-scrollbar,#scroll::-webkit-scrollbar{display:none}
-#wide{position:relative}
-#chart{display:block;position:sticky;left:0;width:100%;height:clamp(210px,34dvh,340px);cursor:pointer}
+#wide{position:relative;overflow-x:clip}
+.ends{display:flex;justify-content:space-between;gap:10px;margin:6px 0}.ends .pill{display:flex;align-items:center;gap:8px}.ends i{width:7px;height:20px;background:#ffa53d;border-radius:3px 0 0 3px}#to-here i{border-radius:0 3px 3px 0}
+#chart{display:block;position:sticky;left:0;width:100%;height:clamp(180px,27dvh,340px);cursor:pointer}
 #names{position:relative;height:54px}
 #names button{position:absolute;top:4px;height:46px;min-height:0;padding:2px 0 0;border:1.5px solid #5f9c70;border-radius:9px;background:#8fe3a01a;overflow:hidden;line-height:1.15;font-size:19px;font-weight:600;display:flex;flex-direction:column;align-items:center;justify-content:center}
 #names .ok{border-color:#7ddcff}#names .bad{border:2px dashed #ffa53d}
@@ -129,6 +130,7 @@ select{width:auto}
   <div class="panel">
     <div class="top"><div id="status" role="status"></div><button class="pill" id="loop" aria-pressed="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 2.5l3.5 3.5L17 9.500M3.5 11V9.500A3.5 3.5 0 0 1 7 6h13M7 21.5 3.5 18 7 14.500M20.5 13v1.500A3.5 3.5 0 0 1 17 18H4"/></svg>Loop</button></div>
     <div id="view"><div id="scroll"><div id="wide"><canvas id="chart" role="img" aria-label="Pitch of the teacher and of your playing"></canvas><div id="names"></div><i class="dim" id="dim0" hidden></i><i class="dim" id="dim1" hidden></i><i id="box" hidden></i><i id="line"></i><button id="clear" aria-label="Clear the selection" hidden><svg width="14" height="14" viewBox="0 0 14 14" stroke="#123d1c" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M2 2l10 10M12 2 2 12"/></svg></button><div id="glane"><button id="gdot" role="slider" aria-label="Place in the yellow part"></button></div><button class="knob" id="b0" role="slider" aria-label="Start of the selection" hidden></button><button class="knob" id="b1" role="slider" aria-label="End of the selection" hidden></button></div></div></div>
+    <div class="ends"><button class="pill" id="from-here" aria-label="Start the yellow part at the white slider"><i></i>From here</button><button class="pill" id="to-here" aria-label="End the yellow part at the white slider">To here<i></i></button></div>
   </div>
   <div id="result">
     <p id="hint">Tap a green swara to practise only that. Drag its handles to add more.</p>
@@ -161,7 +163,7 @@ select{width:auto}
   <div class="top"><h2 id="songs-title">My songs</h2><button class="pill" id="songs-close">Close</button></div>
   <ul id="song-list"></ul>
 </dialog>
-<script src="engine.js?v=660c442fb1"></script>
-<script src="app.js?v=660c442fb1"></script>
+<script src="engine.js?v=a0976e29c6"></script>
+<script src="app.js?v=a0976e29c6"></script>
 </body>
 </html>

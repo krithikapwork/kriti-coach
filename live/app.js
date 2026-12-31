@@ -47,7 +47,7 @@
   // The whole song. The white slider is its place, shown on the track and on the graph alike.
   const song = new Audio();
   const setPlaying = (on) => { S.playing = on; const busy = on || !!S.phase; $('hearT').querySelector('path').setAttribute('d', busy ? 'M6 6h12v12H6z' : 'M7 4.5v15l12-7.5z'); $('hearT').lastChild.textContent = busy ? 'Stop' : 'Play'; $('hearT').disabled = !busy && (S.stale || !S.segs.length);
-    $('go').disabled = !S.phase && (on || S.stale || !S.segs.length); $('hearMe').disabled = !S.hands && (busy || S.stale || !S.take); $('hearMe').lastChild.textContent = S.hands ? 'Next' : 'Me'; };      // one thing at a time
+    $('go').disabled = !S.phase && (on || S.stale || !S.segs.length); const more = on || (S.phase && S.phase !== 'sa'); $('hearMe').disabled = S.stale || (!more && (busy || !S.take)); $('hearMe').lastChild.textContent = more ? 'Next' : 'Me'; $('from-here').disabled = $('to-here').disabled = !S.y || S.stale || !!S.phase; };      // one thing at a time
   let starting = null, held = null;      // the place under the finger while a slider is dragged
   // Where a sound is now. On some phones its clock stands still after a stop although it is heard; then time is counted here.
   const clocks = new WeakMap();
@@ -157,7 +157,7 @@
       const b = await new OfflineAudioContext(1, 1, RATE).decodeAudioData(await blob.arrayBuffer());
       const y = new Float32Array(b.length);
       for (let c = 0; c < b.numberOfChannels; c++) { const d = b.getChannelData(c); for (let i = 0; i < y.length; i++) y[i] += d[i] / b.numberOfChannels; }
-      S.y = y;
+      S.y = y; pin = {};
     } catch (e) { status('This file could not be opened. Try mp3, m4a or wav.'); return; }
     S.name = name; $('name').textContent = name; loadSong(blob);
     if (old) { S.from = old.from; S.len = old.len; S.sa = old.sa; S.mySa = old.mySa; S.mySaSet = true; }
@@ -370,8 +370,8 @@
   const lately = () => { const from = Math.max(0, mic.n - 4 * V.SR), a = mic.y.slice(from, mic.n), s = V.speakerShare(a, mic.played.slice(from, mic.n)); return s(0, a.length) >= 0.8; };
   function own() {
     const y = mic.y.slice(0, mic.n), played = mic.played.slice(0, mic.n), s = V.speakerShare(y, played);
-    if (!s.heard) return null;      // headphones, or too quiet to matter
-    const o = V.removeTeacher(y, played); o.all = o.share(0, y.length); o.mixed = o.all > MIXED; return o;
+    if (!s.heard && s(0, y.length) < 0.3) return null;      // headphones, or too quiet to matter
+    const o = V.removeTeacher(y, played); if (!s.heard && o.share(0, y.length) < 0.52) return null; o.all = o.share(0, y.length); o.mixed = o.all > MIXED; return o;
   }
   // Newly heard frames, as pitches in Hz (NaN when quiet or unclear).
   function* heard(from) {
@@ -427,7 +427,7 @@
     }
   }
   const frame = () => new Promise((r) => { const t = setTimeout(r, 60); requestAnimationFrame(() => { clearTimeout(t); r(); }); });
-  function stop() { if (S.hands) { S.hands = false; S.head = null; if (!S.stale && S.segs[S.a]) { song.currentTime = S.from + S.segs[S.a].start * DT; S.moved = true; } clearBox(); } if (starting !== null) { if (held === starting) { held = null; song.currentTime = starting; } starting = null; } if (S.head !== null) song.currentTime = S.from + S.head; S.run++; S.turn++; S.paused = false; S.el = null; S.phase = ''; setPlaying(false); audio.pause(); mine.pause(); pauseSong(); closeMic(); S.live = S.head = null; $('go').textContent = 'Start'; }
+  function stop(keepMic) { if (S.hands) { S.hands = false; S.head = null; if (!S.stale && S.segs[S.a]) { song.currentTime = S.from + S.segs[S.a].start * DT; S.moved = true; } clearBox(); } if (starting !== null) { if (held === starting) { held = null; song.currentTime = starting; } starting = null; } if (S.head !== null) song.currentTime = S.from + S.head; S.run++; S.turn++; S.paused = false; S.el = null; S.phase = ''; setPlaying(false); audio.pause(); mine.pause(); pauseSong(); if (!keepMic) closeMic(); else if (mic) { mic.on = false; mic.guide.pause(); } S.live = S.head = null; $('go').textContent = 'Start'; }
   const mine = new Audio();
   async function play(el, t0, t1, rate, run, each) {
     el.pause(); S.el = el; await begin(el, t0, rate, run);
@@ -447,35 +447,52 @@
     }
     S.a = a; S.b = best;
   }
+  // The yellow part goes on to this place. Gives the first swara there (-1 if there is none), or false at the end of the song.
+  async function moveOn(t, alive) {
+    if (S.from + S.len > total() - 0.1) return false;
+    S.from = Math.min(t, total() - S.len); S.stale = true; S.sel = false; S.take = S.live = null; $('wide').classList.add('stale'); setPlaying(S.playing); drawOver(); load();
+    while (S.stale) { await frame(); if (!alive()) return false; }
+    const r = $('reel'), x = S.from / total() * $('strip').clientWidth - r.scrollLeft; if (x < 0 || x + S.len * SCALE > r.clientWidth - 20) r.scrollLeft += x - 30;
+    return S.segs.findIndex((s) => s.start * DT >= t - S.from - 0.05 && !off(s));
+  }
+  // Next: on to the part after this one, and go on listening or practising there. A green part moves on by as many swaras as it has.
+  async function skip() {
+    const practice = !!S.phase, hands = S.hands, sel = S.sel, a = S.a, b = S.b, size = b - a; stop(true);
+    if (hands) { cycle([a, b]); return; }
+    const run = S.run, alive = () => run === S.run, last = () => S.segs.length - 1; S.phase = 'wait'; setPlaying(false); status('Next');
+    let i = sel ? S.segs.findIndex((s, k) => k > b && !off(s)) : -1, t = S.from + S.len;
+    if (i < 0) { i = await moveOn(t, alive); if (!alive()) return; if (i === false) { stop(); render(); status('End of the song'); return; } }
+    else t = S.from + S.segs[i].start * DT;
+    if (i >= 0) { S.a = i; S.b = sel ? Math.min(last(), i + size) : last(); S.sel = sel; if (sel) t = S.from + S.segs[i].start * DT; }
+    song.currentTime = t; S.head = null; S.moved = false; render(); mark(true);
+    if (practice && i >= 0) cycle(null, true); else playOn();
+  }
   async function next(alive) {
     for (let guard = 0; guard < 200; guard++) {
       if (S.b < S.segs.length - 1 - (cut() ? 1 : 0)) phrase(S.b + 1);
       else {
-        if (S.from + S.len > total() - 0.1) return false;
-        const t = cut() && S.b < S.segs.length - 1 ? S.from + S.segs[S.segs.length - 1].start * DT : S.from + S.len;
-        S.from = Math.min(t, total() - S.len); S.stale = true; S.take = S.live = null; $('wide').classList.add('stale'); drawOver(); load();
-        while (S.stale) { await frame(); if (!alive()) return false; }
-        const r = $('reel'), x = S.from / total() * $('strip').clientWidth - r.scrollLeft; if (x < 0 || x + S.len * SCALE > r.clientWidth - 20) r.scrollLeft += x - 30;
-        const i = S.segs.findIndex((s) => s.start * DT >= t - S.from - 0.05); S.b = S.segs.length - 1; if (i < 0) continue;
+        const t = cut() && S.b < S.segs.length - 1 ? S.from + S.segs[S.segs.length - 1].start * DT : S.from + S.len, i = await moveOn(t, alive);
+        if (i === false) return false;
+        S.b = S.segs.length - 1; if (i < 0) continue;
         phrase(i);
       }
       if (S.segs.slice(S.a, S.b + 1).some((s) => !off(s))) return true;
     }
     return false;
   }
-  async function cycle(skip) {
+  async function cycle(after, here) {
     const run = ++S.run, alive = () => run === S.run;
     audio.pause(); mine.pause(); pauseSong();
     $('go').textContent = 'Pause'; S.phase = 'wait'; render(); status('Allow the microphone');
     try { await getMic(); } catch (e) { if (alive()) { stop(); status(e.message); } return; }
-    if (!S.sel) {      // from the white slider if it was moved, else the whole yellow part
+    if (!S.sel && !here) {      // from the white slider if it was moved, else the whole yellow part
       clearBox(); const at = (song.currentTime - S.from) / DT, i = S.segs.findIndex((s) => s.end > at + 5);
       if (S.moved && i > 0) S.a = i;
     }
     S.moved = false; S.hands = !along() && !S.sel;
     let n = 0, silent = 0;
     const over = (say) => { stop(); render(); status(say); };      // the end of the song
-    if (S.hands) { if (skip) [S.a, S.b] = skip; else phrase(S.a); if (skip && !(await next(alive))) { if (alive()) over('End of the song'); return; } render(); }
+    if (S.hands) { if (after) [S.a, S.b] = after; else phrase(S.a); if (after && !(await next(alive))) { if (alive()) over('End of the song'); return; } render(); }
     try {
       while (alive()) {
         await unpaused(run); if (!alive()) return;
@@ -526,7 +543,7 @@
           if (good || !looping()) { const say = good ? 'Matched, try ' + n : tried(n); n = 0; if (!(await next(alive))) { if (alive()) over(say); return; } }
           continue;
         }
-        if (good) { stop(); render(); status(S.take.mixed ? 'Looks right, try ' + n : 'Matched, try ' + n); return; }
+        if (good) { stop(); render(); status(S.take.mixed ? 'Teacher too loud to tell' : 'Matched, try ' + n); return; }
         render(); status(tried(n));
         if (!looping()) { stop(); render(); status(tried(n)); return; }
         S.phase = 'wait'; await wait(2200);
@@ -589,7 +606,7 @@
   }
   $('hearT').onclick = () => { if (S.playing || S.phase) { stop(); render(); status('Ready'); } else playOn(); };
   // Play the part of the last try that belongs to the chosen swaras.
-  $('hearMe').onclick = () => { if (S.hands) { const at = [S.a, S.b]; stop(); cycle(at); return; } const s = S.take.results.slice(S.a, S.b + 1).filter((r) => r?.span && r.turn === S.tries).map((r) => r.span); if (s.length) hear(mine, s[0][0] * DT, s[s.length - 1][1] * DT, 1); };
+  $('hearMe').onclick = () => { if (S.playing || S.phase) { skip(); return; } const s = S.take.results.slice(S.a, S.b + 1).filter((r) => r?.span && r.turn === S.tries).map((r) => r.span); if (s.length) hear(mine, s[0][0] * DT, s[s.length - 1][1] * DT, 1); };
   $('clear').onclick = () => { if (S.phase || !audio.paused || !mine.paused) { stop(); status('Ready'); } clearBox(); render(); };
   // From 50% to 100% in steps of 10. A change during practice applies from the next playing.
   const setSpeed = (v) => { setTimeout(() => { song.playbackRate = audio.playbackRate = speed(); }); S.speed = Math.max(50, Math.min(100, v)) || 100; $('rate').textContent = S.speed + '%'; $('slower').disabled = S.speed === 50; $('faster').disabled = S.speed === 100; };
@@ -637,7 +654,7 @@
   $('name').onclick = async () => { if (S.phase) { stop(); render(); status('Ready'); } await listSongs(); list.showModal(); };
   $('songs-close').onclick = () => list.close();
   list.onclick = (e) => { if (e.target === list) list.close(); };
-  const moved = () => { stop(); S.from = +$('from').value || 0; S.len = +$('len').value || 12; useWindow(true); };
+  const moved = () => { pin = {}; stop(); S.from = +$('from').value || 0; S.len = +$('len').value || 12; useWindow(true); };
   $('from').onchange = moved; $('len').onchange = moved;
   const setSa = (hz) => { if (!(hz >= 50 && hz <= 600) || !S.teacher) return; stop(); S.sa = hz; if (!S.mySaSet) S.mySa = hz; S.take = null; label(); save(); render(); offerSa(); status('Ready'); };
   $('sa').onchange = () => setSa(+$('sa').value);
@@ -691,6 +708,25 @@
   };
 
   $('reel').addEventListener('pointerdown', () => { letGo = false; }, true);
+  // From here, To here: the yellow part starts or ends exactly at the white slider. Each remembers its place, so the slider can
+  // go outside the yellow part (which then follows it) to find the other end.
+  let pin = {};
+  function setEnd(which) {
+    if (!S.y || S.phase || S.stale) return;
+    const t = spot(), on = S.playing, end = S.from + S.len, d = total(); let a, b, say = '';
+    if (which === 'from') {
+      a = Math.min(t, d - 1); b = pin.to > a + 0.99 ? pin.to : end > a + 0.99 ? end : Math.min(d, a + S.len);
+      if (b > a + 30.01) { b = a + 30; say = '30 s at most'; }
+    } else {
+      b = Math.max(1, t); a = pin.from < b - 0.99 ? pin.from : S.from < b - 0.99 ? S.from : Math.max(0, b - S.len);
+      if (a < b - 30.01) { say = '30 s at most'; b = a + 30; }
+    }
+    stop(); S.from = a; S.len = b - a; useWindow(true); song.currentTime = which === 'from' ? a : Math.max(a, b - 0.02); S.moved = false;
+    pin = pin.from !== undefined && which === 'to' || pin.to !== undefined && which === 'from' ? {} : { [which]: which === 'from' ? a : b };
+    render(); mark(true); findDot(); if (say) status(say);
+    if (on) playOn();
+  }
+  $('from-here').onclick = () => setEnd('from'); $('to-here').onclick = () => setEnd('to');
   $('strip').onpointerdown = (e) => {
     if (!S.y || e.button || !['g0', 'g1', 'sel'].includes(e.target.id)) return;
     grab = { held: e.target.id, t: seconds(e), x: e.clientX, a: S.from, b: S.from + S.len, finger: e, moved: false }; $('strip').setPointerCapture(e.pointerId);
@@ -704,7 +740,7 @@
   };
   $('strip').onpointermove = (e) => { if (grab) { grab.finger = e; pull(); } };
   $('strip').onpointerup = $('strip').onpointercancel = (e) => {
-    if (!grab) return; const g = grab; grab = null; clearInterval(g.edge); if (g.moved) letGo = true;
+    if (!grab) return; const g = grab; grab = null; clearInterval(g.edge); if (g.moved) { letGo = true; pin = {}; }
     if (g.moved) useWindow(true); else if (e.type === 'pointerup' && g.held === 'sel') tap(g.t - S.from);
   };
   $('reel-in').onclick = (e) => {
