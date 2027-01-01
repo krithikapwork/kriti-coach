@@ -60,12 +60,12 @@ h1{margin:0;font-size:24px;line-height:1.1;font-weight:600}
 #result{flex:1;padding:16px 4px 20px}
 #hint{color:#f0cdd6;margin:0}
 #score{font-size:26px;font-weight:600;line-height:1.1}
-#notes{margin:10px 0 0;padding:0;list-style:none}
-#notes li{border-top:1px solid #6d2a44}
-#notes li:last-child{border-bottom:1px solid #6d2a44}
-#notes button{display:grid;grid-template-columns:52px 1fr 24px;align-items:center;width:100%;min-height:56px;text-align:left;padding:8px 4px}
-#notes b{font-size:22px;font-weight:600;color:#ffa53d}
-#notes span span{display:block}
+#notes,.notes{margin:10px 0 0;padding:0;list-style:none}
+#notes li,.notes li{border-top:1px solid #6d2a44}
+#notes li:last-child,.notes li:last-child{border-bottom:1px solid #6d2a44}
+#notes button,.notes button{display:grid;grid-template-columns:52px 1fr 24px;align-items:center;width:100%;min-height:56px;text-align:left;padding:8px 4px}
+#notes b,.notes b{font-size:22px;font-weight:600;color:#ffa53d}
+#notes span span,.notes span span{display:block}
 #more{color:#ffa53d;padding:0 4px}
 footer{position:sticky;bottom:0;background:#4a0d24;border-top:1px solid #6d2a44;margin:0 -16px;padding:12px 16px calc(12px + env(safe-area-inset-bottom))}
 .mode{display:flex;background:#2b0715;border-radius:22px;padding:3px;flex:1}
@@ -79,6 +79,20 @@ footer{position:sticky;bottom:0;background:#4a0d24;border-top:1px solid #6d2a44;
 dialog{width:100%;max-width:560px;max-height:88dvh;margin:auto auto 0;border:0;border-radius:22px 22px 0 0;background:#2b0715;color:#fff;padding:14px 18px calc(22px + env(safe-area-inset-bottom));overflow:auto}
 dialog::backdrop{background:#1a0410b0}
 dialog h2{margin:0 auto 0 0;font-size:22px;font-weight:600}
+.side path{display:initial}#side circle,#side.rec path{display:none}#side.rec circle{display:initial}
+#record{width:100%;max-width:820px;height:100dvh;max-height:none;margin:auto;border-radius:0;background:#4a0d24;padding:calc(10px + env(safe-area-inset-top)) 16px 0;overflow:hidden}
+#record[open]{display:flex;flex-direction:column}
+#rec-body{flex:1;overflow-y:auto;padding-bottom:16px}
+#rec-part,#rec-when,#rec-warn{margin:4px 0 10px;color:#f0cdd6;overflow-wrap:anywhere}
+#rec-status{font-size:20px;font-weight:600;min-height:34px;font-variant-numeric:tabular-nums}
+#rec-wide{overflow-x:auto;overflow-y:hidden;scrollbar-width:none}#rec-wide::-webkit-scrollbar{display:none}
+#rec-chart{display:block;height:clamp(220px,36dvh,380px)}
+#rec-score{font-size:26px;font-weight:600;line-height:1.1;margin-top:14px}
+#rec-more,#rec-delete{color:#ffa53d}#rec-delete{display:block;margin-top:8px}
+#rec-other{display:block;width:100%;text-align:left;border:1px solid #83405a;border-radius:14px;padding:10px 14px;margin-top:8px}#rec-other small{display:block;color:#f0cdd6;font-size:15px}
+.foot{border-top:1px solid #6d2a44;margin:0 -16px;padding:12px 16px calc(12px + env(safe-area-inset-bottom))}.foot .tools{justify-content:center}
+#rec-go{width:92px;height:92px;border-radius:50%;border:3px solid #fff;display:grid;place-content:center;justify-items:center;gap:3px;font-size:16px;font-weight:600}
+#rec-go i{width:34px;height:34px;border-radius:17px;background:#ff5a5f}#rec-go.on i{border-radius:7px;width:28px;height:28px}
 .set{display:flex;align-items:center;gap:10px;flex-wrap:wrap;border-top:1px solid #53213a;padding:10px 0;min-height:64px}
 .set>:first-child{margin-right:auto}
 .pill{min-height:44px;padding:0 16px;border-radius:22px;border:1px solid #c98a9c;display:inline-flex;align-items:center}
@@ -146,7 +160,7 @@ select{width:auto}
     <div class="play">
       <button class="side" id="hearT"><svg width="26" height="26" viewBox="0 0 24 24" fill="#e3a9b8" aria-hidden="true"><path d="M7 4.5v15l12-7.5z"/></svg>Play</button>
       <button id="go">Start</button>
-      <button class="side" id="hearMe" disabled><svg width="26" height="26" viewBox="0 0 24 24" fill="#7ddcff" aria-hidden="true"><path d="M7 4.5v15l12-7.5z"/></svg>Me</button>
+      <button class="side" id="side" disabled><svg width="26" height="26" viewBox="0 0 24 24" fill="#e3a9b8" aria-hidden="true"><path d="M5 4.5v15L16 12zM17 4.5h3v15h-3z"/><circle cx="12" cy="12" r="9" fill="#ff5a5f"/></svg>Record</button>
     </div>
   </footer>
 </main>
@@ -159,11 +173,31 @@ select{width:auto}
   <div class="set"><label for="strict">Match</label><select id="strict"><option value="1.6">Easy</option><option value="1" selected>Normal</option><option value="0.75">Strict</option></select></div>
   <div class="set"><span id="version"></span><button class="pill" id="check">Check</button></div>
 </dialog>
+<dialog id="record" aria-labelledby="rec-title">
+  <div class="top"><h2 id="rec-title">Record</h2><button class="pill" id="rec-close">Close</button></div>
+  <div id="rec-body">
+    <p id="rec-part"></p>
+    <div class="panel"><div id="rec-status" role="status"></div><div id="rec-wide"><canvas id="rec-chart" role="img" aria-label="Pitch of the teacher and of your recording"></canvas></div></div>
+    <div id="rec-score"></div><p id="rec-when"></p>
+    <ul id="rec-notes" class="notes"></ul><button id="rec-more" hidden></button>
+    <p id="rec-warn" hidden>Recording here replaces your saved recording.</p>
+    <button id="rec-other" hidden></button>
+    <button id="rec-delete" hidden></button>
+  </div>
+  <div class="foot">
+    <div class="tools"><div class="mode step" role="group" aria-label="Speed"><button id="rec-slower" aria-label="Slower">−</button><output id="rec-rate">100%</output><button id="rec-faster" aria-label="Faster">+</button></div></div>
+    <div class="play">
+      <button class="side" id="rec-teacher"><svg width="26" height="26" viewBox="0 0 24 24" fill="#e3a9b8" aria-hidden="true"><path d="M7 4.5v15l12-7.5z"/></svg>Teacher</button>
+      <button id="rec-go"><i></i><span id="rec-word">Record</span></button>
+      <button class="side" id="rec-mine" disabled><svg width="26" height="26" viewBox="0 0 24 24" fill="#7ddcff" aria-hidden="true"><path d="M7 4.5v15l12-7.5z"/></svg>Mine</button>
+    </div>
+  </div>
+</dialog>
 <dialog id="songs" aria-labelledby="songs-title">
   <div class="top"><h2 id="songs-title">My songs</h2><button class="pill" id="songs-close">Close</button></div>
   <ul id="song-list"></ul>
 </dialog>
-<script src="engine.js?v=a0976e29c6"></script>
-<script src="app.js?v=a0976e29c6"></script>
+<script src="engine.js?v=ab6605ff6f"></script>
+<script src="app.js?v=ab6605ff6f"></script>
 </body>
 </html>

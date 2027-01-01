@@ -36,6 +36,9 @@ def main(folder):
     # A longer song for hands-free turns.
     save("song", *[x for _ in range(5) for x in (render(DHA)[: int(3.55 * SR)],)])
     save("nobody", rest(40))
+    # The Record screen: one count-in, then the student alone.
+    save("record_good", rest(3.2), good, rest(20))
+    save("record_bad", rest(3.2), bad, rest(20))
     save("loop", rest(length + 1.5), bad, rest(1 + 2.2 + length + 1.5), good, rest(20))
 
 

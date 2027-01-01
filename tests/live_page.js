@@ -38,9 +38,8 @@ async function run(name, { mic, along = false, loop = false, size, wantStatus, w
 (async () => {
   const both = async (p) => {
     const playing = (n) => p.waitForFunction((m) => m, true).then(() => n);
-    if (await p.isDisabled('#hearMe')) return false;
-    await p.click('#hearMe'); await p.waitForTimeout(400); await p.click('#hearT'); await p.waitForTimeout(400);
-    return (await p.textContent('#status')) !== 'Sound could not play.' && playing('teacher and me both play');
+    await p.click('#hearT'); await p.waitForTimeout(400);
+    return (await p.textContent('#status')) !== 'Sound could not play.' && playing('teacher plays');
   };
   // Paused for two seconds in the middle: nothing moves, and it goes on from the same place after the clicks.
   const paused = async (p) => {

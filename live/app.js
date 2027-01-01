@@ -1,11 +1,13 @@
 {
   const V = window.Veena, $ = (id) => document.getElementById(id), RATE = 32000, DT = V.DT;
-  const S = { y: null, name: '', from: 0, len: 12, teacher: null, sa: 146.8, mySa: null, segs: [], a: 0, b: 0, take: null, live: null, head: null, run: 0, phase: '', speed: 100, sel: false, stale: false, playing: false, paused: false, moved: false, hands: false, tries: 0, turn: 0, el: null, noTalam: true, zoom: 1 };
+  const S = { y: null, name: '', from: 0, len: 12, teacher: null, sa: 146.8, mySa: null, segs: [], a: 0, b: 0, take: null, live: null, head: null, run: 0, phase: '', speed: 100, sel: false, stale: false, playing: false, paused: false, moved: false, hands: false, turn: 0, el: null, noTalam: true, zoom: 1 };
   const off = (s) => S.noTalam && s.talam;      // a talam string, hidden and not marked
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   const status = (t) => { $('status').textContent = t; };
   const DOTS = { S: 'Ṡ', R: 'Ṙ', G: 'Ġ', M: 'Ṁ', P: 'Ṗ', D: 'Ḋ', N: 'Ṅ' }, UNDER = { S: 'Ṣ', R: 'Ṛ', G: 'G̣', M: 'Ṃ', P: 'P̣', D: 'Ḍ', N: 'Ṇ' };
   const pretty = (t) => t.replace(/(\.*)\b([SRGMPDN])([123]?)('*)(?![A-Za-z])/g, (_, lo, l, n, hi) => (hi ? DOTS[l] : lo ? UNDER[l] : l) + n);
+
+  let kept = null;      // the one saved recording
 
   // ---- Remember the clip and settings in this browser only ----
   const store = (mode, fn) => new Promise((ok) => {
@@ -13,7 +15,7 @@
       const r = indexedDB.open('veena-coach', 1);
       r.onupgradeneeded = () => r.result.createObjectStore('clip');
       r.onerror = () => ok(null);
-      r.onsuccess = () => { const q = fn(r.result.transaction('clip', mode).objectStore('clip')); q.onsuccess = () => ok(q.result); q.onerror = () => ok(null); };
+      r.onsuccess = () => { const t = r.result.transaction('clip', mode), q = fn(t.objectStore('clip')); t.oncomplete = () => { ok(q.result); r.result.close(); }; t.onabort = t.onerror = () => ok(null); };
     } catch (e) { ok(null); }
   });
   const save = () => { try { localStorage.setItem('veena', JSON.stringify({ from: S.from, len: S.len, sa: S.sa, mySa: S.mySa, name: S.name, speed: S.speed, noTalam: S.noTalam })); if (S.name) { const all = songs(); all[S.name] = { from: S.from, len: S.len, sa: S.sa, mySa: S.mySa }; localStorage.setItem('veena-songs', JSON.stringify(all)); } } catch (e) {} };
@@ -47,7 +49,7 @@
   // The whole song. The white slider is its place, shown on the track and on the graph alike.
   const song = new Audio();
   const setPlaying = (on) => { S.playing = on; const busy = on || !!S.phase; $('hearT').querySelector('path').setAttribute('d', busy ? 'M6 6h12v12H6z' : 'M7 4.5v15l12-7.5z'); $('hearT').lastChild.textContent = busy ? 'Stop' : 'Play'; $('hearT').disabled = !busy && (S.stale || !S.segs.length);
-    $('go').disabled = !S.phase && (on || S.stale || !S.segs.length); const more = on || (S.phase && S.phase !== 'sa'); $('hearMe').disabled = S.stale || (!more && (busy || !S.take)); $('hearMe').lastChild.textContent = more ? 'Next' : 'Me'; $('from-here').disabled = $('to-here').disabled = !S.y || S.stale || !!S.phase; };      // one thing at a time
+    $('go').disabled = !S.phase && (on || S.stale || !S.segs.length); const more = on || (S.phase && S.phase !== 'sa'); $('side').disabled = more ? S.stale : (S.stale || !S.segs.length) && !kept; $('side').lastChild.textContent = more ? 'Next' : 'Record'; $('side').classList.toggle('rec', !more); $('from-here').disabled = $('to-here').disabled = !S.y || S.stale || !!S.phase; };      // one thing at a time
   let starting = null, held = null;      // the place under the finger while a slider is dragged
   // Where a sound is now. On some phones its clock stands still after a stop although it is heard; then time is counted here.
   const clocks = new WeakMap();
@@ -307,14 +309,14 @@
     $('more').hidden = shown.length === bad.length; $('more').textContent = 'Show all ' + bad.length;
   }
   // One mistake per row: the swara, what happened, and a tap to practise it.
-  function note(i, r) {
+  function note(i, r, name = S.segs[i].name, go) {
     const el = (t, text) => { const e = document.createElement(t); if (text) e.textContent = text; return e; };
     const row = el('li'), b = el('button'), text = el('span');
     const lines = r.issues.flatMap((x) => x[1].split('; '));
     text.append(...lines.slice(0, 2).map((t) => el('span', pretty(t[0].toUpperCase() + t.slice(1)))));
     if (lines.length > 2) text.append(el('span', '+' + (lines.length - 2) + ' more'));
-    b.append(el('b', pretty(S.segs[i].name)), text, el('span', '›'));
-    b.onclick = () => { if (S.phase) { stop(); status('Ready'); } choose(i, i); song.currentTime = S.from + S.segs[i].start * DT + 0.001; mark(); show(i); };
+    b.append(el('b', pretty(name)), text, el('span', '›'));
+    b.onclick = go || (() => { if (S.phase) { stop(); status('Ready'); } choose(i, i); song.currentTime = S.from + S.segs[i].start * DT + 0.001; mark(); show(i); });
     row.append(b);
     return row;
   }
@@ -349,7 +351,7 @@
     node.onaudioprocess = (e) => {
       if (!mic?.on) return;
       const d = e.inputBuffer.getChannelData(0).slice(), q = e.inputBuffer.getChannelData(1);
-      mic.raw.push(d);
+      if (mic.keep) mic.raw.push(d);
       while (mic.pos < d.length && mic.n < mic.y.length) {       // average down to 16 kHz
         const i = Math.floor(mic.pos), end = Math.min(d.length, Math.max(i + 1, Math.floor(mic.pos + step)));
         let s = 0, u = 0; for (let k = i; k < end; k++) { s += d[k]; u += q[k]; }
@@ -362,7 +364,7 @@
     await ctx.resume();
     return mic;
   }
-  const listen = () => { mic.n = 0; mic.raw = []; mic.pos = 0; mic.on = true; };
+  const listen = (keep = false) => { mic.keep = keep; mic.n = 0; mic.raw = []; mic.pos = 0; mic.on = true; };
   const closeMic = () => { if (mic) { mic.on = false; mic.guide.pause(); mic.stream.getTracks().forEach((t) => t.stop()); mic.ctx.close(); mic = null; } };
   // Playing along through the speaker, the microphone hears the teacher too. That sound is taken out, and only what is left
   // is marked. ALONE: so much of it is the teacher that nobody was playing. MIXED: enough to make the marks less sure.
@@ -415,11 +417,11 @@
     status(S.before); el.play().catch(() => {});
   }
   // Three clicks, so both can start together.
-  async function countIn(run, turn) {
+  async function countIn(run, turn, say = status) {
     const here = () => run === S.run && (turn === undefined || turn === S.turn);
     for (let n = 3; n > 0 && here(); n--) {
       if (turn === undefined) { await unpaused(run); if (!here()) return; }
-      status(String(n));
+      say(String(n));
       const o = mic.ctx.createOscillator(), g = mic.ctx.createGain(), t = mic.ctx.currentTime;
       o.frequency.value = 1000; g.gain.setValueAtTime(0.25, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.06);
       o.connect(g).connect(mic.ctx.destination); o.start(t); o.stop(t + 0.07);
@@ -551,34 +553,150 @@
     } catch (e) { if (alive()) { stop(); render(); status('Something went wrong: ' + e.message); } }
   }
   const tried = (n) => { const k = S.take.results.slice(S.take.a, S.take.b + 1).filter((x) => x?.issues.length).length; return 'Try ' + n + (k ? ', ' + k + ' to fix' : ''); };
+  // Mark a recording against the teacher. Used by practice and by the Record screen.
+  function judge(teacher, sa, y, mySa, segs, echo) {
+    const st = V.track(y), r = V.compare(teacher, sa, st, mySa, { segments: segs, k: +$('strict').value }), list = [], lines = [];
+    r.results.forEach((x, i) => {
+      if (echo && x.span && echo.share(x.span[0] * V.HOP, x.span[1] * V.HOP) > 0.9) { x.issues = [['missed', 'not heard']]; }
+      if (off(segs[i])) { list.push(null); return; }
+      if (S.noTalam) x.issues = x.issues.filter((q) => q[0] !== 'extra' || !/^extra \.*S'*$/.test(q[1]));      // the student's own talam strings
+      list.push(x); if (!x.span) return;
+      const pts = [];
+      for (let f = x.span[0]; f < x.span[1]; f++) { const w = r.warp[f - r.studentStart]; pts.push(isNaN(st.f0[f]) || w === undefined ? null : [(r.teacherStart + w) * DT, r.cents[f]]); }
+      lines.push({ i, ok: !x.issues.length, pts });
+    });
+    return { list, lines, r };
+  }
+  const unclear = (segs) => segs.map((s) => (off(s) ? null : { issues: [['unclear', 'not clear enough to judge']] }));
   function grade(echo) {
-    const y = echo ? echo.y : mic.y.slice(0, mic.n), raw = new Float32Array(mic.raw.reduce((n, d) => n + d.length, 0));
-    let o = 0; for (const d of mic.raw) { raw.set(d, o); o += d.length; }
-    player(mine, raw, mic.ctx.sampleRate);
-    const before = S.hands && S.take?.results.length === S.segs.length ? S.take : null, all = before ? before.results.slice() : S.segs.map(() => null); S.tries++;      // hands-free, the marks add up
-    for (let i = S.a; i <= S.b; i++) all[i] = null;
+    const y = echo ? echo.y : mic.y.slice(0, mic.n), segs = S.segs.slice(S.a, S.b + 1);
+    const before = S.hands && S.take?.results.length === S.segs.length ? S.take : null, all = before ? before.results.slice() : S.segs.map(() => null);      // hands-free, the marks add up
+    S.allNotes = false;
     try {
-      const st = V.track(y), segs = S.segs.slice(S.a, S.b + 1), r = V.compare(S.teacher, S.sa, st, S.mySa, { segments: segs, k: +$('strict').value });
-      const lines = before ? before.lines.filter((l) => l.i < S.a || l.i > S.b) : [];
-      r.results.forEach((x, i) => {
-        if (echo && x.span && echo.share(x.span[0] * V.HOP, x.span[1] * V.HOP) > 0.9) { x.issues = [['missed', 'not heard']]; }
-        if (off(segs[i])) return;
-        if (S.noTalam) x.issues = x.issues.filter((q) => q[0] !== 'extra' || !/^extra \.*S'*$/.test(q[1]));      // the student's own talam strings
-        all[S.a + i] = x; x.turn = S.tries;
-        if (!x.span) return;
-        const pts = [];
-        for (let f = x.span[0]; f < x.span[1]; f++) { const w = r.warp[f - r.studentStart]; pts.push(isNaN(st.f0[f]) || w === undefined ? null : [(r.teacherStart + w) * DT, r.cents[f]]); }
-        lines.push({ i: S.a + i, ok: !x.issues.length, pts });
-      });
-      S.allNotes = false; S.take = { results: all, lines, a: S.a, b: S.b, same: r.samePhrase, mixed: !!echo?.mixed };
-      return all.slice(S.a, S.b + 1).every((x) => !x || !x.issues.length);
+      const { list, lines, r } = judge(S.teacher, S.sa, y, S.mySa, segs, echo); list.forEach((x, i) => { all[S.a + i] = x; });
+      S.take = { results: all, lines: [...(before ? before.lines.filter((l) => l.i < S.a || l.i > S.b) : []), ...lines.map((l) => ({ ...l, i: S.a + l.i }))], a: S.a, b: S.b, same: r.samePhrase, mixed: !!echo?.mixed };
+      return list.every((x) => !x || !x.issues.length);
     } catch (e) {
-      S.segs.forEach((_, i) => { if (i >= S.a && i <= S.b && !off(S.segs[i])) all[i] = { issues: [['unclear', 'not clear enough to judge']] }; });
-      S.take = { results: all, lines: [], a: S.a, b: S.b, same: true };
+      unclear(segs).forEach((x, i) => { all[S.a + i] = x; }); S.take = { results: all, lines: [], a: S.a, b: S.b, same: true };
       return false;
     }
   }
   const hear = async (el, t0, t1, rate) => { stop(); const run = S.run; render(); findDot(); try { await play(el, t0, t1, rate, run, (t) => { if (el === audio) follow(t); }); } catch (e) { status('Sound could not play.'); } if (run === S.run) { S.head = null; follow(null); } };
+
+  // ---- Record ----
+  // A screen of its own for one part of a song. R.part holds all it needs (the teacher's sound, pitch and swaras), so a saved
+  // recording opens the same whatever song is on the main screen. One recording is kept, and only a finished one replaces it.
+  const R = { part: null, other: null, head: null, live: null, state: '', unsaved: false }, tutor = new Audio(), rec = $('record');
+  const samePart = (a, b) => a && b && a.name === b.name && Math.abs(a.at - b.at) < 0.06 && Math.abs(a.dur - b.dur) < 0.06;
+  const partTake = () => (kept && samePart(kept.part, R.part) ? kept : null);
+  const say = (t) => { $('rec-status').textContent = t; };
+  const where = (p) => clock(p.at) + ' to ' + clock(p.at + p.dur), right = (t) => { const all = t.results.filter(Boolean); return all.filter((x) => !x.issues.length).length + ' of ' + all.length + ' right'; };
+  async function partNow() {
+    const a = S.sel ? S.a : 0, b = S.sel ? S.b : S.segs.length - 1, ta = S.segs[a].start, tb = S.segs[b].end, at = S.from + ta * DT;
+    const segs = S.segs.slice(a, b + 1).map((s) => ({ ...s, start: s.start - ta, end: s.end - ta }));
+    return { name: S.name, at, dur: (tb - ta) * DT, sa: S.sa, segs, cents: S.cents.slice(ta, tb), teacher: { f0: S.teacher.f0.slice(ta, tb), plucks: Array.from(S.teacher.plucks).filter((p) => p >= ta && p < tb).map((p) => p - ta), n: tb - ta },
+      sound: await wav(S.y.slice(Math.round(at * RATE), Math.round((S.from + tb * DT) * RATE)), RATE).arrayBuffer() };
+  }
+  const load1 = (el, buf) => { if (el.src) URL.revokeObjectURL(el.src); el.preload = 'auto'; el.src = URL.createObjectURL(new Blob([buf], { type: 'audio/wav' })); };
+  function setPart(p) { R.part = p; R.head = R.live = null; R.all = false; load1(tutor, p.sound); const t = partTake(); if (t) load1(mine, t.sound); $('rec-wide').scrollLeft = 0; }
+  async function openRecord() {
+    stop(); render(); status('Ready'); R.state = ''; R.other = null;
+    const now = S.segs.length && !S.stale ? await partNow() : null;
+    setPart(now || kept.part); if (now && kept && !samePart(now, kept.part)) R.other = kept.part;
+    say(partTake() ? 'Your recording' : 'Ready'); rec.showModal(); $('rec-body').scrollTop = 0; drawRecord();
+  }
+  function drawRecord() {
+    const p = R.part, t = partTake(), busy = R.state; if (!p) return;
+    $('rec-part').textContent = p.name.replace(/\.[^.]+$/, '') + ', ' + where(p);
+    const rows = t && !busy ? t.results.map((r, i) => ({ r, i })).filter((x) => x.r?.issues.length) : [], shown = R.all ? rows : rows.slice(0, 4);
+    $('rec-score').textContent = !t || busy === 'rec' ? '' : t.same ? right(t) : 'Very different. Check My Sa.';
+    $('rec-when').textContent = !t || busy === 'rec' ? '' : new Date(t.when).toLocaleString([], { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) + (R.unsaved ? '. Not saved: this phone has no space left.' : '');
+    $('rec-notes').replaceChildren(...shown.map(({ r, i }) => note(i, r, p.segs[i].name, () => { const w = $('rec-wide'); w.scrollLeft = p.segs[i].start * DT / p.dur * $('rec-chart').clientWidth - w.clientWidth / 3; $('rec-body').scrollTop = 0; })));
+    $('rec-more').hidden = shown.length === rows.length; $('rec-more').textContent = 'Show all ' + rows.length;
+    $('rec-delete').hidden = !t || !!busy; $('rec-delete').textContent = 'Delete recording'; $('rec-delete').dataset.sure = '';
+    const o = R.other; $('rec-other').hidden = !o || !!busy;
+    if (o) { const k = kept && samePart(o, kept.part); $('rec-other').replaceChildren(Object.assign(document.createElement('span'), { textContent: k ? 'Your saved recording' : 'Back to this part' }), Object.assign(document.createElement('small'), { textContent: o.name.replace(/\.[^.]+$/, '') + ', ' + where(o) + (k ? ', ' + right(kept) : '') })); }
+    $('rec-warn').hidden = !kept || !!t || !!busy;
+    const icon = (id, on) => $(id).querySelector('path').setAttribute('d', on ? 'M6 6h12v12H6z' : 'M7 4.5v15l12-7.5z');
+    icon('rec-teacher', busy === 'teacher'); icon('rec-mine', busy === 'mine');
+    $('rec-teacher').disabled = busy === 'rec'; $('rec-mine').disabled = busy === 'rec' || !t;
+    $('rec-go').classList.toggle('on', busy === 'rec'); $('rec-go').setAttribute('aria-label', busy === 'rec' ? 'Finish' : t ? 'Record again' : 'Record'); $('rec-word').textContent = busy === 'rec' ? 'Finish' : t ? 'Again' : 'Record';
+    for (const id of ['rec-slower', 'rec-faster']) $(id).disabled = busy === 'rec' || (id === 'rec-slower' ? S.speed === 50 : S.speed === 100);
+    $('rec-rate').textContent = S.speed + '%'; $('rec-close').textContent = busy === 'rec' ? 'Cancel' : 'Close'; drawPart();
+  }
+  function drawPart() {
+    const p = R.part, cv = $('rec-chart'), box = $('rec-wide'); if (!p || !box.clientWidth) return;
+    cv.style.width = Math.max(box.clientWidth, p.dur * 60, p.segs.length * 40) + 'px';
+    const [g, w, full] = fit(cv), h = full - 54, X = (t) => t / p.dur * w, t = R.state === 'rec' ? null : partTake(), seen = p.segs.filter((s) => !off(s)), real = seen.filter((s) => !s.far), used = (real.length ? real : p.segs).flatMap((s) => [s.m.centre, ...s.m.pulls]);
+    const gap = Math.max(0, 700 - (Math.max(...used) - Math.min(...used))) / 2 + 120, lo = Math.min(...used) - gap, hi = Math.max(...used) + gap, Y = (c) => Math.max(3, Math.min(h - 3, (hi - c) / (hi - lo) * h)), marks = new Set(used.map((c) => Math.round(c / 100) * 100)), guides = [...marks].sort((a, b) => b - a);
+    lines(g, w, guides, marks, Y);
+    const line = (pts, color, width, dash = []) => { g.strokeStyle = color; g.lineWidth = width; g.setLineDash(dash); g.lineJoin = g.lineCap = 'round'; g.beginPath(); let on = false; for (const q of pts) { if (!q) { on = false; continue; } on ? g.lineTo(X(q[0]), Y(q[1])) : g.moveTo(X(q[0]), Y(q[1])); on = true; } g.stroke(); g.setLineDash([]); };
+    for (const s of seen) { const pts = []; for (let i = s.start; i < s.end; i++) pts.push(isNaN(p.teacher.f0[i]) || p.cents[i] < lo || p.cents[i] > hi ? null : [i * DT, p.cents[i]]); line(pts, '#8d6573', 11); }
+    if (t) for (const l of t.lines) line(l.pts, l.ok ? '#7ddcff' : '#ffa53d', 4, l.ok ? [] : [9, 7]);
+    if (R.live) line(R.live, '#7ddcff', 4);
+    g.textAlign = 'center'; g.textBaseline = 'middle'; g.font = '600 18px "Anek Latin",system-ui';
+    p.segs.forEach((s, i) => {
+      if (off(s)) return; const x = X(s.start * DT), wide = X(s.end * DT) - x, r = t?.results[i], bad = r?.issues.length;
+      g.strokeStyle = !r ? '#5f9c70' : bad ? '#ffa53d' : '#7ddcff'; g.lineWidth = bad ? 2 : 1.5; g.setLineDash(bad ? [5, 4] : []); g.beginPath(); g.roundRect(x + 1, h + 8, Math.max(2, wide - 2), 42, 9); g.stroke(); g.setLineDash([]);
+      const word = pretty(s.name); if (g.measureText(word).width < wide - 2) { g.fillStyle = '#fff'; g.fillText(word, x + wide / 2, h + 30); }
+    });
+    if (R.head !== null) { const x = X(R.head); g.fillStyle = '#fff'; g.fillRect(x - 1, 0, 2, full); if (x < box.scrollLeft + 20 || x > box.scrollLeft + box.clientWidth - 30) box.scrollLeft = x - 40; }
+    g.save(); g.translate(box.scrollLeft, 0); names(g, guides, marks, Y); g.restore();
+  }
+  $('rec-wide').onscroll = () => { if (!R.state) drawPart(); };
+  const quietly = () => { stop(); R.state = ''; R.head = R.live = null; tutor.pause(); };
+  async function playPart(which) {
+    const was = R.state; quietly(); if (was === which) { say('Ready'); drawRecord(); return; }
+    const run = S.run, t = partTake(), el = which === 'mine' ? mine : tutor, map = which === 'mine' ? t.map : null; R.state = which; say(which === 'mine' ? 'You' : 'Teacher'); drawRecord();
+    try { await play(el, 0, which === 'mine' ? t.dur : R.part.dur, which === 'mine' ? 1 : speed(), run, (x) => { R.head = map ? map[Math.max(0, Math.min(map.length - 1, Math.round(x / DT)))] : x; drawPart(); }); }
+    catch (e) { if (run === S.run) { quietly(); say('Sound could not play.'); drawRecord(); } return; }
+    if (run === S.run) { quietly(); say('Ready'); drawRecord(); }
+  }
+  async function recordPart() {
+    if (R.state === 'rec') { R.finish = true; return; }
+    quietly(); const run = S.run, alive = () => run === S.run, p = R.part, want = p.dur / speed(), fail = (t) => { if (alive()) { quietly(); say(t); drawRecord(); } };
+    R.state = 'rec'; R.finish = false; S.phase = 'rec'; say('Allow the microphone'); drawRecord();
+    try {
+      await getMic(); if (!alive()) return;
+      await countIn(run, undefined, say); if (!alive()) return;
+      listen(true); R.live = []; say('Play now'); const began = performance.now(), mySa = S.mySa; let done = 0, start = -1, last = 0, voiced = 0, over = false;
+      while (!over) {      // it ends by itself: a pause after most of the part, or a long one anywhere
+        await frame(); if (!alive()) return;
+        for (const f of heard(done)) {
+          if (!isNaN(f)) { if (start < 0) start = done; last = done; voiced++; }
+          if (start >= 0) { const t = (done - start) * DT * speed(); if (t < p.dur) R.live.push(isNaN(f) ? null : [t, 1200 * Math.log2(f / mySa)]); }
+          done++;
+        }
+        const t = start < 0 ? 0 : (done - start) * DT, quiet = (done - last) * DT;
+        if (start >= 0) { say('Recording ' + clock(t)); R.head = Math.min(p.dur, t * speed()); } drawPart();
+        over = R.finish || mic.n >= mic.y.length - V.SR || (start < 0 ? performance.now() - began > 15000 : (quiet > 2 && t > 0.8 * want) || quiet > 5);
+      }
+      if (start < 0 || voiced < 20) { fail('Nothing heard. Try again'); return; }
+      const from = Math.max(0, start * DT - 0.3), to = Math.min(mic.n / V.SR, last * DT + 1), rate = mic.ctx.sampleRate, y = mic.y.slice(Math.round(from * V.SR), Math.round(to * V.SR));
+      const raw = new Float32Array(mic.raw.reduce((n, d) => n + d.length, 0)); let o = 0; for (const d of mic.raw) { raw.set(d, o); o += d.length; }
+      mic.raw = []; closeMic(); R.head = null; say('Checking…'); drawPart(); await wait(60); if (!alive()) return;
+      const take = { part: p, when: Date.now(), dur: to - from, sound: await wav(raw.slice(Math.round(from * rate), Math.round(to * rate)), rate).arrayBuffer() }, n = Math.ceil(take.dur / DT) + 1;
+      try {
+        const { list, lines, r } = judge(p.teacher, p.sa, y, mySa, p.segs); take.results = list.map((x) => x && { issues: x.issues }); take.lines = lines; take.same = r.samePhrase;
+        take.map = Float32Array.from({ length: n }, (_, f) => Math.max(0, Math.min(p.dur, (r.teacherStart + r.warp[Math.max(0, Math.min(r.warp.length - 1, f - r.studentStart))]) * DT)));
+      } catch (e) { take.results = unclear(p.segs); take.lines = []; take.same = true; take.map = Float32Array.from({ length: n }, (_, f) => Math.max(0, Math.min(p.dur, (f * DT - 0.3) * speed()))); }
+      if (!alive()) return;
+      const ok = await store('readwrite', (s) => s.put(take, 'take')); if (!alive()) return;
+      kept = take; R.unsaved = ok === null; R.other = null; R.all = false; load1(mine, take.sound); quietly(); say('Your recording'); drawRecord(); $('rec-body').scrollTop = 0;
+    } catch (e) { fail(e.message); }
+  }
+  $('rec-go').onclick = recordPart; $('rec-teacher').onclick = () => playPart('teacher'); $('rec-mine').onclick = () => playPart('mine');
+  $('rec-more').onclick = () => { R.all = true; drawRecord(); };
+  $('rec-other').onclick = () => { quietly(); const p = R.other; R.other = R.part; setPart(p); say(partTake() ? 'Your recording' : 'Ready'); drawRecord(); };
+  $('rec-delete').onclick = async (e) => {
+    if (!e.target.dataset.sure) { e.target.dataset.sure = 1; e.target.textContent = 'Tap again to delete'; return; }
+    quietly(); await store('readwrite', (s) => s.delete('take')); kept = null; R.unsaved = false; if (R.other) { setPart(R.other); R.other = null; } say('Deleted'); drawRecord();
+  };
+  for (const [id, by] of [['rec-slower', -10], ['rec-faster', 10]]) $(id).onclick = () => { setSpeed(S.speed + by); tutor.playbackRate = speed(); drawRecord(); };
+  $('rec-close').onclick = () => { if (R.state === 'rec') { quietly(); say('Cancelled'); drawRecord(); } else rec.close(); };
+  rec.addEventListener('close', () => { quietly(); render(); status('Ready'); });
+  addEventListener('resize', () => { if (rec.open) drawPart(); });
+  store('readonly', (s) => s.get('take')).then((t) => { if (t && !kept) { kept = t; setPlaying(S.playing); } });
 
   // ---- Controls ----
   $('go').onclick = () => { if (S.phase === 'you' && !along()) S.finish = true; else if (S.phase && S.phase !== 'sa') { S.paused ? goOn() : pause(); } else if (S.phase) { stop(); render(); status('Ready'); } else cycle(); };
@@ -606,7 +724,7 @@
   }
   $('hearT').onclick = () => { if (S.playing || S.phase) { stop(); render(); status('Ready'); } else playOn(); };
   // Play the part of the last try that belongs to the chosen swaras.
-  $('hearMe').onclick = () => { if (S.playing || S.phase) { skip(); return; } const s = S.take.results.slice(S.a, S.b + 1).filter((r) => r?.span && r.turn === S.tries).map((r) => r.span); if (s.length) hear(mine, s[0][0] * DT, s[s.length - 1][1] * DT, 1); };
+  $('side').onclick = () => { if (S.playing || S.phase) skip(); else openRecord(); };
   $('clear').onclick = () => { if (S.phase || !audio.paused || !mine.paused) { stop(); status('Ready'); } clearBox(); render(); };
   // From 50% to 100% in steps of 10. A change during practice applies from the next playing.
   const setSpeed = (v) => { setTimeout(() => { song.playbackRate = audio.playbackRate = speed(); }); S.speed = Math.max(50, Math.min(100, v)) || 100; $('rate').textContent = S.speed + '%'; $('slower').disabled = S.speed === 50; $('faster').disabled = S.speed === 100; };

@@ -76,7 +76,7 @@ await drag('#gdot', -40); const go = await at(); await p.click('#hearT'); await 
     await put(100); await p.click('#from-here'); await settled(); const [a3] = await yellow(); await put(a3 + 17); const s3 = await at(); await p.click('#to-here'); await settled(); const [a6, b6] = await yellow(); check(Math.abs(a6 - a3) < 0.11 && Math.abs(b6 - s3) < 0.15, `also when the end is outside the yellow part: ${a6} to ${b6}`);
     await p.click('#hearT'); await idle(900); await p.click('#from-here'); await idle(1800); await p.click('#to-here'); await idle(700); const [a7, b7] = await yellow(); check(b7 - a7 > 1 && b7 - a7 < 3.5 && a7 > a6 && await playing(), `and by ear while it plays: ${a7} to ${b7}`); await p.click('#hearT'); }
   // One thing at a time.
-  await p.click('#hearT'); await idle(300); check(await p.isDisabled('#go') && await p.textContent('#hearMe') === 'Next', 'Start waits while the song plays'); await p.click('#hearT'); await idle(200); check(!(await p.isDisabled('#go')), 'and is back after Stop');
+  await p.click('#hearT'); await idle(300); check(await p.isDisabled('#go') && await p.textContent('#side') === 'Next', 'Start waits while the song plays'); await p.click('#hearT'); await idle(200); check(!(await p.isDisabled('#go')), 'and is back after Stop');
   check(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth) && !errors.length, 'fits the screen, no errors ' + errors.join());
   await b.close(); server.close();
 })().catch((e) => { console.log('FAIL', e.message.slice(0, 400)); process.exit(1); });
