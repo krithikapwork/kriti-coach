@@ -18,7 +18,7 @@
       r.onsuccess = () => { const t = r.result.transaction('clip', mode), q = fn(t.objectStore('clip')); t.oncomplete = () => { ok(q.result); r.result.close(); }; t.onabort = t.onerror = () => ok(null); };
     } catch (e) { ok(null); }
   });
-  const save = () => { try { localStorage.setItem('veena', JSON.stringify({ from: S.from, len: S.len, sa: S.sa, mySa: S.mySa, name: S.name, speed: S.speed, noTalam: S.noTalam })); if (S.name) { const all = songs(); all[S.name] = { from: S.from, len: S.len, sa: S.sa, mySa: S.mySa }; localStorage.setItem('veena-songs', JSON.stringify(all)); } } catch (e) {} };
+  const save = () => { try { localStorage.setItem('veena', JSON.stringify({ from: S.from, len: S.len, sa: S.sa, mySa: S.mySa, name: S.name, speed: S.speed, noTalam: S.noTalam })); if (S.name) { const all = songs(); all[S.name] = { from: S.from, len: S.len, sa: S.sa, mySa: S.mySa, beat: S.beat }; localStorage.setItem('veena-songs', JSON.stringify(all)); } } catch (e) {} };
   const songs = () => { try { return JSON.parse(localStorage.getItem('veena-songs')) || {}; } catch (e) { return {}; } };
   const saved = () => { try { return JSON.parse(localStorage.getItem('veena')) || {}; } catch (e) { return {}; } };
 
@@ -128,7 +128,7 @@
       S.stale = false; S.teacher = d.error ? null : d.teacher; S.segs = d.segs || []; S.cents = d.cents; S.a = 0; S.b = S.segs.length - 1; height.lo = null;
       if (d.error) status(d.error);
       $('from').value = S.from.toFixed(1); $('len').value = S.len.toFixed(1);
-      player(audio, S.y.slice(Math.round(from * RATE), Math.round((from + len) * RATE)), RATE); save(); render(); mark(true);
+      player(audio, ticking(S.y.slice(Math.round(from * RATE), Math.round((from + len) * RATE)), from), RATE); save(); render(); mark(true);
     }
     loading = false; if (S.resume) { S.resume = false; if (held === null && !S.phase && !S.playing) playOn(); }
   }
@@ -146,7 +146,7 @@
       label();
       status('Ready');
     } catch (e) { S.teacher = null; S.segs = []; status(e.message); }
-    player(audio, y, RATE);
+    player(audio, ticking(y, S.from), RATE);
     save(); render(); mark(true); findDot();
   }
   function label() {
@@ -159,13 +159,128 @@
       const b = await new OfflineAudioContext(1, 1, RATE).decodeAudioData(await blob.arrayBuffer());
       const y = new Float32Array(b.length);
       for (let c = 0; c < b.numberOfChannels; c++) { const d = b.getChannelData(c); for (let i = 0; i < y.length; i++) y[i] += d[i] / b.numberOfChannels; }
-      S.y = y; pin = {};
+      S.y = S.y0 = y; S.blob = blob; S.beat = old?.beat || null; S.env = M = null; pin = {};
     } catch (e) { status('This file could not be opened. Try mp3, m4a or wav.'); return; }
     S.name = name; $('name').textContent = name; loadSong(blob);
     if (old) { S.from = old.from; S.len = old.len; S.sa = old.sa; S.mySa = old.mySa; S.mySaSet = true; }
     else { S.mySaSet = false; S.len = Math.min(12, S.y.length / RATE); const first = S.y.findIndex((v) => Math.abs(v) > 0.03); S.from = Math.max(0, first / RATE - 0.3); }
-    peaks = null; song.currentTime = S.from; useWindow(!!old);
+    peaks = null;
+    if (S.beat?.on) { const y = S.y; status('Setting the beat…'); const e = await evened(S.beat); if (S.y !== y) return; S.y = e.y; M = e; songSound(); }
+    showBeat(); song.currentTime = S.from; useWindow(!!old);
   }
+
+  // ---- Metronome ----
+  // S.beat is what is remembered of a song: its beats (seconds in the recording as uploaded), the tala and where beat 1 is.
+  // While it is on, S.y is the recording evened out to a steady beat, and every place on the screen is a place in that.
+  // M holds the way from one to the other. The uploaded file and S.y0 never change.
+  const B = window.Beat; let M = null, ear = null, asked = 0; const asks = new Map();
+  function listener(op, data) {
+    if (!ear) {
+      const code = 'importScripts(' + JSON.stringify(document.querySelector('script[src^="beat.js"]').src) + ');const B=self.Beat;onmessage=(e)=>{const{id,op,y,env,period,pins,beats,rate}=e.data;let r;try{if(op==="env")r=B.onsets(y);else if(op==="find"){const t=period?{period,sure:1}:B.tempo(env);r={...t,beats:B.track(env,t.period,pins)}}else{const p=B.plan(beats,y.length/rate);r={...p,y:B.stretch(y,rate,p.src,p.dst)}}postMessage({id,r})}catch(x){postMessage({id,error:x.message})}}';
+      ear = new Worker(URL.createObjectURL(new Blob([code], { type: 'text/javascript' })));
+      ear.onmessage = (e) => { const [ok, no] = asks.get(e.data.id); asks.delete(e.data.id); e.data.error ? no(new Error(e.data.error)) : ok(e.data.r); };
+    }
+    const id = ++asked; return new Promise((ok, no) => { asks.set(id, [ok, no]); ear.postMessage({ id, op, ...data }); });
+  }
+  const evened = (beat) => listener('even', { y: S.y0, beats: beat.beats, rate: RATE });
+  const heardIn = (t) => (M ? B.place(M.dst, M.src, t) : t), heardAt = (t) => (M ? B.place(M.src, M.dst, t) : t);      // to the uploaded recording and back
+  // The clicks near a part: [seconds after its start, number in the tala]. Before the first and after the last they go on evenly.
+  function clicks(at, from, to) {
+    if (!M) return []; const b = M.beats, P = M.period, n = S.beat.tala, out = [], add = (t, i) => { t += S.beat.shift - at; if (t >= from && t < to) out.push([t, (((i - S.beat.one) % n) + n) % n + 1]); };
+    for (let i = -1; b[0] + i * P + S.beat.shift - at >= from; i--) add(b[0] + i * P, i);
+    b.forEach(add); for (let i = 1; b[b.length - 1] + i * P + S.beat.shift - at < to; i++) add(b[b.length - 1] + i * P, b.length - 1 + i);
+    return out.sort((p, q) => p[0] - q[0]);
+  }
+  const knocks = {};
+  function knock(y, list, rate = RATE) {      // adds the clicks to a sound
+    for (const [t, n] of list) { const k = knocks[rate + (n === 1)] ??= B.click(rate, n === 1), o = Math.round(t * rate), v = n === 1 ? 0.5 : 0.32; for (let i = Math.max(0, -o); i < k.length && o + i < y.length; i++) y[o + i] = Math.max(-1, Math.min(1, y[o + i] + k[i] * v)); }
+    return y;
+  }
+  const ticking = (y, from) => (M ? knock(y.slice(), clicks(from, -0.05, y.length / RATE)) : y);
+  const songSound = () => loadSong(M ? wav(ticking(S.y, 0), RATE) : S.blob);
+  // A count-in, then a part: with the teacher's sound, or the clicks alone for as long as a student may need.
+  function counted(list, dur, rate, sound) {
+    const inside = list.filter((c) => c[0] >= -0.03), first = inside[0] || [0, 1], P = list.period, tala = list.tala, n = tala === 3 ? 3 : 4, lead = [];
+    const gap = first[0] < 0.25 * P ? 0 : first[0] - P;      // the count ends one beat before the first beat of the part
+    for (let i = n; i > 0; i--) lead.push([(gap ? gap + P - i * P : first[0] - i * P), ((first[1] - 1 - i) % tala + 2 * tala) % tala + 1]);
+    const start = lead[0][0] - 0.1, tail = sound ? 0.1 : dur * 0.6 + 8, k = sound ? 1 : 1 / rate, y = new Float32Array(Math.round((dur + tail - start) * k * RATE)); if (sound) y.set(sound.subarray(0, y.length - Math.round(-start * RATE)), Math.round(-start * RATE));
+    knock(y, [...lead, ...inside.filter((c) => !lead.some((l) => Math.abs(l[0] - c[0]) < 0.05) && (!sound || c[0] < dur))].map(([t, m]) => [(t - start) * k, m]));
+    return { sound: wav(y, RATE), before: -start * k, count: (t) => { const s = t / k + start; let c = 0; for (const l of lead) if (s >= l[0] - 0.02) c++; return s < 0 ? String(Math.max(1, n + 1 - Math.max(1, c))) : ''; } };
+  }
+  const beatsOf = (at, dur) => (M ? Object.assign(clicks(at, -0.03, dur * 1.6 + 8), { period: M.period, tala: S.beat.tala }) : null);
+  function showBeat() {
+    const on = !!M, b = S.beat; for (const id of ['beat', 'rec-beat']) { $(id).setAttribute('aria-pressed', on); $(id).lastChild.textContent = on ? Math.round(60 / M.period) : 'Beat'; }
+    if (!b) return;
+    $('bpm').textContent = M ? Math.round(60 / M.period) : ''; $('tala').value = b.tala; $('shift').textContent = Math.round(b.shift * 1000) + ' ms';
+    $('beat-note').textContent = !M ? '' : b.unsure ? 'The beat was hard to hear. If the clicks are off, tap it.' : M.loose > 0.1 * M.beats.length ? 'In some places the teacher was too far from a steady beat. There the clicks follow the teacher.' : '';
+  }
+  // Change the beat or switch it on or off, staying at the same place in the song with the same green part.
+  let setting = 0;
+  async function useBeat(beat) {
+    const id = ++setting, y0 = S.y0, a = heardIn(S.from), b = heardIn(S.from + S.len), at = heardIn(song.currentTime), part = S.sel ? [S.a, S.b].map((i) => heardIn(S.from + (S.segs[i].start + S.segs[i].end) / 2 * DT)) : null;
+    let e = null; if (beat.on) { status('Setting the beat…'); e = await evened(beat); if (id !== setting || S.y0 !== y0) return false; }
+    stop(); S.beat = beat; M = e; S.y = e ? e.y : S.y0; if (e) e.y = null; peaks = null; songSound();
+    S.from = heardAt(a); S.len = heardAt(b) - S.from; song.currentTime = heardAt(at); useWindow(true);
+    if (part && S.segs.length) { const [p, q] = part.map((t) => { const f = (heardAt(t) - S.from) / DT; let k = 0, d = 1e9; S.segs.forEach((s, i) => { const g = Math.abs((s.start + s.end) / 2 - f); if (!off(s) && g < d) { d = g; k = i; } }); return k; }); S.a = Math.min(p, q); S.b = Math.max(p, q); S.sel = true; render(); }
+    showBeat(); return true;
+  }
+  const fresh0 = () => ({ tala: 8, one: 0, shift: 0, ...S.beat, on: true });
+  // Find the beat. how.period: this tempo. how.pins: these places (taps). Keeps beat 1 near where it was.
+  async function findBeat(how = {}) {
+    const y0 = S.y0; if (!S.env) { const env = await listener('env', { y: half(y0) }); if (S.y0 !== y0) return null; S.env = env; }
+    const r = await listener('find', { env: S.env, ...how }); if (S.y0 !== y0 || r.beats.length < 4) return null;
+    const near = (t) => r.beats.reduce((k, v, i) => (Math.abs(v - t) < Math.abs(r.beats[k] - t) ? i : k), 0), old = S.beat, one = how.one !== undefined ? near(how.one) : old?.beats ? near(old.beats[Math.max(0, Math.min(old.beats.length - 1, old.one))]) : 0;
+    return { sure: r.sure, beat: { ...fresh0(), beats: r.beats.map((t) => +t.toFixed(3)), one, unsure: !how.pins && !how.period && r.sure < 0.12 } };
+  }
+  const unclearBeat = 'The beat is not clear in this song. Press the button, then tap along.';
+  async function switchOn(tell) {
+    stop(); render(); if (S.beat?.beats) return useBeat({ ...S.beat, on: true });
+    tell('Finding the beat…'); await wait(30);
+    const f = await findBeat(); if (!f) { tell('Ready'); return false; }
+    if (f.sure < B.CLEAR) { tell('Ready'); openBeat(unclearBeat); return false; }
+    return useBeat(f.beat);
+  }
+  const beats = $('beats');
+  function openBeat(note) { showBeat(); if (note) $('beat-note').textContent = note; $('beat-set').hidden = !M; $('beat-off').hidden = !M; $('beat-tap').textContent = 'Tap the beat'; if (!beats.open) beats.showModal(); }
+  const fails = (e) => { status('Something went wrong: ' + e.message); };
+  $('beat').onclick = async () => { if (M) { stop(); render(); status('Ready'); openBeat(); return; } $('beat').disabled = true; try { await switchOn(status); } catch (e) { fails(e); } $('beat').disabled = false; };
+  // One change at a time; the dialog stays open so that the result can be heard and changed again.
+  let changing = false;
+  const change = async (fn) => { if (changing || !M) return; changing = true; $('beat-set').classList.add('wait'); try { const b = await fn(); if (b) await useBeat(b); } catch (e) { fails(e); } changing = false; $('beat-set').classList.remove('wait'); openBeat(); };
+  $('tala').onchange = () => change(() => ({ ...S.beat, tala: +$('tala').value }));
+  const again = (period) => change(async () => { const f = await findBeat({ period: Math.max(0.25, Math.min(2.4, period)) }); return f && { ...f.beat, unsure: S.beat.unsure }; });
+  $('beat-half').onclick = () => again(M.period * 2); $('beat-double').onclick = () => again(M.period / 2);
+  $('beat-less').onclick = () => again(60 / (60 / M.period - 1)); $('beat-plus').onclick = () => again(60 / (60 / M.period + 1));
+  const later = (by) => change(() => ({ ...S.beat, shift: Math.max(-0.3, Math.min(0.3, +(S.beat.shift + by).toFixed(3))) })); $('beat-early').onclick = () => later(-0.02); $('beat-late').onclick = () => later(0.02);
+  // Beat 1 at the white slider. Between two beats, the beats move there.
+  $('beat-one').onclick = () => change(async () => {
+    const t = heardIn(spot() - S.beat.shift), b = S.beat.beats; let k = 0; b.forEach((v, i) => { if (Math.abs(v - t) < Math.abs(b[k] - t)) k = i; });
+    if (Math.abs(b[k] - t) < 0.25 * M.period) return { ...S.beat, one: k };
+    const f = await findBeat({ period: M.period, pins: [t], one: t }); return f?.beat;
+  });
+  const hearBeat = () => { if (S.playing) { stop(); render(); status('Ready'); } else playOn(); }; $('beat-play').onclick = hearBeat;
+  // Tapping along. The song plays as uploaded, without clicks. Done by itself two and a half beats after the last tap.
+  let taps = null, tapEnd = 0;
+  $('beat-tap').onpointerdown = async (e) => {
+    e.preventDefault(); if (changing) return;
+    if (!taps) {
+      taps = []; $('beat-set').hidden = true; changing = true; if (S.beat?.on && M) await useBeat({ ...S.beat, on: false }); changing = false;
+      $('beat-tap').textContent = 'Tap here on every beat'; $('beat-note').textContent = 'At least 8 taps, then stop.'; if (looping()) { $('loop').click(); taps.loop = true; } playOn(); return;
+    }
+    if (!S.playing) return; taps.push(now(song)); $('beat-tap').textContent = String(taps.length); clearTimeout(tapEnd);
+    const d = taps.length > 1 ? (taps[taps.length - 1] - taps[0]) / (taps.length - 1) / speed() : 1; tapEnd = setTimeout(tapped, Math.max(1500, 2500 * d));
+  };
+  $('beat-tap').onclick = (e) => { if (e.detail === 0) $('beat-tap').onpointerdown(e); };      // from a keyboard
+  function endTaps() { const t = taps; taps = null; clearTimeout(tapEnd); if (t?.loop && !looping()) $('loop').click(); return t; }
+  async function tapped() {
+    const t = endTaps(); stop(); render(); status('Ready'); if (!t) return;
+    const d = t.slice(1).map((v, i) => v - t[i]), P = V.median(d); if (t.length < 8 || !(P > 0.2 && P < 3) || d.filter((v) => Math.abs(v / P - 1) > 0.3).length > d.length * 0.25) { openBeat(t.length < 8 ? 'Only ' + t.length + ' taps. At least 8 are needed.' : 'The taps were uneven. Once more.'); return; }
+    $('beat-tap').textContent = 'Setting the beat…'; changing = true;
+    try { const f = await findBeat({ period: P, pins: t, one: t[0] }); if (f) await useBeat(f.beat); } catch (e) { fails(e); } changing = false; openBeat();
+  }
+  $('beat-off').onclick = async () => { if (taps) endTaps(); stop(); render(); status('Ready'); if (M) await useBeat({ ...S.beat, on: false }); beats.close(); };
+  $('beat-close').onclick = () => beats.close(); beats.onclick = (e) => { if (e.target === beats) beats.close(); };
+  beats.addEventListener('close', () => { endTaps(); if (S.playing) { stop(); render(); status('Ready'); } });
 
   // ---- Drawing ----
   let peaks = null;
@@ -416,6 +531,13 @@
     if (S.phase === 'you') { await countIn(run, turn); if (run !== S.run || turn !== S.turn) return; mic.on = true; }      // clicks again, to come in together
     status(S.before); el.play().catch(() => {});
   }
+  // With the metronome: counts in on the beat and lets the clicks go on alone. Returns when it is time to play.
+  const setGuide = (blob) => { if (mic.sound) URL.revokeObjectURL(mic.sound); mic.guide.src = mic.sound = URL.createObjectURL(blob); };
+  async function countWith(list, dur, rate, run, say) {
+    const led = counted(list, dur, rate, null); setGuide(led.sound); await begin(mic.guide, 0, 1, run);
+    for (let t = 0; run === S.run && (t = now(mic.guide)) < led.before - 0.25;) { say(led.count(t)); await frame(); }
+    return run === S.run;
+  }
   // Three clicks, so both can start together.
   async function countIn(run, turn, say = status) {
     const here = () => run === S.run && (turn === undefined || turn === S.turn);
@@ -510,10 +632,12 @@
         };
         const show = follow;
         if (together) {
-          S.phase = 'you'; render(); mic.guide.src = audio.src; await countIn(run); if (!alive()) return;
-          status('Together, try ' + n); S.live = []; recent.length = 0; listen();
+          const led = M && counted(beatsOf(S.from + t0, t1 - t0), t1 - t0, rate, S.y.subarray(Math.round((S.from + t0) * RATE), Math.round((S.from + t1) * RATE))), shiftT = led ? led.before - t0 : 0; let lead = !!led;
+          S.phase = 'you'; render(); if (led) setGuide(led.sound); else { mic.guide.src = audio.src; await countIn(run); if (!alive()) return; status('Together, try ' + n); listen(); }
+          S.live = []; recent.length = 0;
           const live = S.live; if (n === 1) S.live = [];   // no colours until the first check has passed
-          await play(mic.guide, t0, t1, rate, run, (t) => {
+          await play(mic.guide, led ? 0 : t0, t1 + shiftT, rate, run, (g) => {
+            const t = g - shiftT; if (lead) { if (t < t0) { if (!S.paused) status(led.count(g)); return; } lead = false; status('Together, try ' + n); listen(); }
             const now = S.live; S.live = live; pull(); S.live = now;
             if (done * DT > check) { if (start >= 0 && !lately()) { check = Infinity; S.live = live; } else check += 3; }      // no colours for the teacher's own sound
             show(t);
@@ -526,7 +650,9 @@
           await play(audio, t0, t1, rate, run, show);
           if (!alive()) return;
           await wait(250); if (!alive()) return;
-          S.phase = 'you'; status('Your turn, try ' + n); $('go').textContent = 'Done'; S.live = []; recent.length = 0; listen(); S.finish = false;
+          S.phase = 'you'; S.live = []; recent.length = 0; S.finish = false;
+          if (M) { $('go').textContent = 'Pause'; if (!(await countWith(beatsOf(S.from + t0, t1 - t0), t1 - t0, rate, run, status))) return; }
+          status('Your turn, try ' + n); $('go').textContent = 'Done'; listen();
           const began = performance.now();
           while (alive() && !ended) {
             await frame(); if (!alive()) return; pull();
@@ -534,7 +660,7 @@
             show(Math.min(t1, t0 + t * rate));
             ended = S.finish || (start < 0 ? performance.now() - began > 12000 : (quiet > 1 && t > 0.8 * want) || quiet > 4 || t > 1.5 * want + 1.5);
           }
-          if (!alive()) return;
+          if (!alive()) return; mic.guide.pause();
         }
         mic.on = false; $('go').textContent = 'Pause'; S.live = S.head = null; mark(true);
         if (S.hands && (start < 0 || voiced < Math.min(20, 0.2 * want / DT)) && !silent++) { S.phase = 'wait'; status('Nothing heard. Once more'); await wait(1500); continue; }
@@ -587,15 +713,15 @@
   // A screen of its own for one part of a song. R.part holds all it needs (the teacher's sound, pitch and swaras), so a saved
   // recording opens the same whatever song is on the main screen. One recording is kept, and only a finished one replaces it.
   const R = { part: null, other: null, head: null, live: null, state: '', unsaved: false }, tutor = new Audio(), rec = $('record');
-  const samePart = (a, b) => a && b && a.name === b.name && Math.abs(a.at - b.at) < 0.06 && Math.abs(a.dur - b.dur) < 0.06;
+  const samePart = (a, b) => a && b && a.name === b.name && (a.beat || '') === (b.beat || '') && Math.abs(a.at - b.at) < 0.06 && Math.abs(a.dur - b.dur) < 0.06;
   const partTake = () => (kept && samePart(kept.part, R.part) ? kept : null);
   const say = (t) => { $('rec-status').textContent = t; };
   const where = (p) => clock(p.at) + ' to ' + clock(p.at + p.dur), right = (t) => { const all = t.results.filter(Boolean); return all.filter((x) => !x.issues.length).length + ' of ' + all.length + ' right'; };
   async function partNow() {
     const a = S.sel ? S.a : 0, b = S.sel ? S.b : S.segs.length - 1, ta = S.segs[a].start, tb = S.segs[b].end, at = S.from + ta * DT;
     const segs = S.segs.slice(a, b + 1).map((s) => ({ ...s, start: s.start - ta, end: s.end - ta }));
-    return { name: S.name, at, dur: (tb - ta) * DT, sa: S.sa, segs, cents: S.cents.slice(ta, tb), teacher: { f0: S.teacher.f0.slice(ta, tb), plucks: Array.from(S.teacher.plucks).filter((p) => p >= ta && p < tb).map((p) => p - ta), n: tb - ta },
-      sound: await wav(S.y.slice(Math.round(at * RATE), Math.round((S.from + tb * DT) * RATE)), RATE).arrayBuffer() };
+    return { name: S.name, at, dur: (tb - ta) * DT, clicks: beatsOf(at, (tb - ta) * DT), beat: M ? [M.period, S.beat.tala, S.beat.one, S.beat.shift].join() : '', sa: S.sa, segs, cents: S.cents.slice(ta, tb), teacher: { f0: S.teacher.f0.slice(ta, tb), plucks: Array.from(S.teacher.plucks).filter((p) => p >= ta && p < tb).map((p) => p - ta), n: tb - ta },
+      period: M?.period, tala: S.beat?.tala, sound: await wav(ticking(S.y.slice(Math.round(at * RATE), Math.round((S.from + tb * DT) * RATE)), at), RATE).arrayBuffer() };
   }
   const load1 = (el, buf) => { if (el.src) URL.revokeObjectURL(el.src); el.preload = 'auto'; el.src = URL.createObjectURL(new Blob([buf], { type: 'audio/wav' })); };
   function setPart(p) { R.part = p; R.head = R.live = null; R.all = false; load1(tutor, p.sound); const t = partTake(); if (t) load1(mine, t.sound); $('rec-wide').scrollLeft = 0; }
@@ -622,6 +748,7 @@
     $('rec-teacher').disabled = busy === 'rec'; $('rec-mine').disabled = busy === 'rec' || !t;
     $('rec-go').classList.toggle('on', busy === 'rec'); $('rec-go').setAttribute('aria-label', busy === 'rec' ? 'Finish' : t ? 'Record again' : 'Record'); $('rec-word').textContent = busy === 'rec' ? 'Finish' : t ? 'Again' : 'Record';
     for (const id of ['rec-slower', 'rec-faster']) $(id).disabled = busy === 'rec' || (id === 'rec-slower' ? S.speed === 50 : S.speed === 100);
+    $('rec-beat').disabled = !!busy; $('rec-beat').hidden = p.name !== S.name || !!p.beat !== !!M;
     $('rec-rate').textContent = S.speed + '%'; $('rec-close').textContent = busy === 'rec' ? 'Cancel' : 'Close'; drawPart();
   }
   function drawPart() {
@@ -658,7 +785,8 @@
     R.state = 'rec'; R.finish = false; S.phase = 'rec'; say('Allow the microphone'); drawRecord();
     try {
       await getMic(); if (!alive()) return;
-      await countIn(run, undefined, say); if (!alive()) return;
+      if (p.clicks) { if (!(await countWith(Object.assign(p.clicks.slice(), { period: p.period, tala: p.tala }), p.dur, speed(), run, say))) return; } else await countIn(run, undefined, say);
+      if (!alive()) return;
       listen(true); R.live = []; say('Play now'); const began = performance.now(), mySa = S.mySa; let done = 0, start = -1, last = 0, voiced = 0, over = false;
       while (!over) {      // it ends by itself: a pause after most of the part, or a long one anywhere
         await frame(); if (!alive()) return;
@@ -686,6 +814,12 @@
     } catch (e) { fail(e.message); }
   }
   $('rec-go').onclick = recordPart; $('rec-teacher').onclick = () => playPart('teacher'); $('rec-mine').onclick = () => playPart('mine');
+  // The metronome for the part on this screen, if its song is the open one.
+  $('rec-beat').onclick = async () => {
+    if (R.state || changing) return; changing = true; $('rec-beat').disabled = true;
+    try { const done = M ? await useBeat({ ...S.beat, on: false }) : await switchOn(say); if (done) { const p = await partNow(); R.other = kept && !samePart(p, kept.part) ? kept.part : null; setPart(p); say(partTake() ? 'Your recording' : 'Ready'); } } catch (e) { say(e.message); }
+    changing = false; drawRecord();
+  };
   $('rec-more').onclick = () => { R.all = true; drawRecord(); };
   $('rec-other').onclick = () => { quietly(); const p = R.other; R.other = R.part; setPart(p); say(partTake() ? 'Your recording' : 'Ready'); drawRecord(); };
   $('rec-delete').onclick = async (e) => {
@@ -712,6 +846,7 @@
         const [a, end] = part(), b = S.moved && at > end - 0.1 ? S.len : end;      // moved past the green part: on to the end of the yellow part first
         if (at > b - 0.1 || (at < a && !S.moved)) at = a;      // always from the white slider if it was moved there
         S.moved = false; S.head = at; await play(audio, at, b, speed(), run, follow); if (run !== S.run) return;
+        if (M && looping()) { const P = M.period, over = (b - a) / P; await wait(Math.max(0, (Math.ceil(over - 0.05) - over) * P / speed() * 1000 - 60)); if (run !== S.run) return; }      // the next round starts on the beat
         at = looping() ? a : b; S.head = at;      // Loop was switched off along the way: go on from here
       }
       if (S.sel && !S.moved && (at < part()[0] || at > part()[1])) at = part()[0];
@@ -927,7 +1062,7 @@
       const r = await fetch('sample.mp3');
       if (r.ok) { const before = S.y; await open(await r.blob(), 'Sample', o || { from: 0, len: 10, sa: 156.5, mySa: saved().mySa || 156.5 }); if (S.y !== before) return; }
     } catch (e) {}
-    S.y = sample(); loadSong(wav(S.y, RATE)); S.name = 'Sample'; $('name').textContent = 'Sample'; peaks = null; S.from = 0; S.len = S.y.length / RATE; S.sa = S.mySa = 146.8; song.currentTime = 0; useWindow(true);
+    S.y = S.y0 = sample(); S.blob = wav(S.y, RATE); S.beat = S.env = M = null; showBeat(); loadSong(S.blob); S.name = 'Sample'; $('name').textContent = 'Sample'; peaks = null; S.from = 0; S.len = S.y.length / RATE; S.sa = S.mySa = 146.8; song.currentTime = 0; useWindow(true);
   }
   // ---- New versions ----
   // Phones keep an old copy of the page. Look for a new one on opening, on coming back, and every two minutes while open.
@@ -941,6 +1076,8 @@
     const [a, e] = await Promise.all(['app.js?v=' + v, 'engine.js?v=' + v].map(get)), all = new TextEncoder().encode(page.replace(/\.js\?v=\w+/g, '.js') + a + e);
     const sum = [...new Uint8Array(await crypto.subtle.digest('SHA-256', all))].map((b) => b.toString(16).padStart(2, '0')).join('').slice(0, 10);
     if (sum !== v) return 'later';      // still on its way
+    const beat = /data-beat="(\w+)"/.exec(page)?.[1];      // the metronome's file has a stamp of its own
+    if (beat) { const d = new TextEncoder().encode(await get('beat.js?v=' + v)), h = [...new Uint8Array(await crypto.subtle.digest('SHA-256', d))].map((b) => b.toString(16).padStart(2, '0')).join(''); if (!h.startsWith(beat)) return 'later'; }
     fresh = v; return 'new';
   }
   const update = () => (checking ??= look().catch(() => 'offline').then((r) => { checking = null; if (r === 'later') setTimeout(update, 20000); settle(); return r; }));

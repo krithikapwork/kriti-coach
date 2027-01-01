@@ -7,9 +7,11 @@ LIVE = Path(__file__).resolve().parent.parent / "live"
 
 
 def stamped(html):
-    page = re.sub(r"\.js\?v=\w+", ".js", html)
+    # beat.js is stamped inside the page, so that versions from before it can still check and load this one.
+    beat = hashlib.sha256((LIVE / "beat.js").read_bytes()).hexdigest()[:10]
+    page = re.sub(r'data-beat="\w+"', f'data-beat="{beat}"', re.sub(r"\.js\?v=\w+", ".js", html))
     v = hashlib.sha256(b"".join([page.encode(), (LIVE / "app.js").read_bytes(), (LIVE / "engine.js").read_bytes()])).hexdigest()[:10]
-    return re.sub(r'src="(engine|app)\.js"', rf'src="\1.js?v={v}"', page)
+    return re.sub(r'src="(engine|app|beat)\.js"', rf'src="\1.js?v={v}"', page)
 
 
 if __name__ == "__main__":

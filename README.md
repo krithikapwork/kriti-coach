@@ -13,4 +13,6 @@ Setup: `python3 -m venv .venv && .venv/bin/pip install -r requirements.txt`
 
 See the detected pitch of a real clip: `python -m analysis.inspect clip.m4a out.png --start 5 --seconds 15`
 
+Test the metronome: `node tests/beat_test.js` and `node tests/beat_page.js`. `live/beat.js` finds the beat and evens the recording out.
+
 Test the page with a simulated microphone: `python -m tests.make_mic_clips <folder>`, then `node tests/live_page.js <folder>` (needs Playwright).
