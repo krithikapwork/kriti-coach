@@ -216,6 +216,21 @@
     return '.'.repeat(Math.max(0, -o)) + SWARAS[n - 12 * o] + "'".repeat(Math.max(0, o));
   }
 
+  // The other swaras a block touches, in the order they come: where the pitch turns, or rests for a moment. Not the ones it
+  // only slides past, nor any too far away for a pull (a talam string). c: the block's cents.
+  function touched(c, main) {
+    const trim = Math.min(3, Math.floor(c.length / 6)), n = c.length - trim, rest = Math.round(0.05 / DT), at = [];
+    let dir = 0, top = trim, low = trim;      // turning points at least 70 cents deep
+    for (let i = trim; i < n; i++) {
+      if (c[i] > c[top]) top = i; if (c[i] < c[low]) low = i;
+      if (dir >= 0 && c[top] - c[i] > 70) { if (dir) at.push(top); dir = -1; low = i; } else if (dir <= 0 && c[i] - c[low] > 70) { if (dir) at.push(low); dir = 1; top = i; }
+    }
+    for (let i = trim; i + rest <= n; i++) { let a = Infinity, b = -Infinity; for (let j = i; j < i + rest; j++) { a = Math.min(a, c[j]); b = Math.max(b, c[j]); } if (b - a < 30) { at.push(i + (rest >> 1)); i += rest - 1; } }
+    const own = Math.round(main / 100), seen = [];
+    for (const i of at.sort((p, q) => p - q)) { const k = Math.round(c[i] / 100); if (k !== own && Math.abs(c[i] - main) > 70 && Math.abs(c[i] - main) < 950 && !seen.includes(k)) seen.push(k); }
+    return seen.map((k) => swaraName(k * 100));
+  }
+
   function describe(c) {
     const trim = Math.min(4, Math.floor(c.length / 6));
     c = Array.from(c.slice(trim, c.length - trim));
@@ -480,5 +495,5 @@
     return low * 2 ** ((((pc - base) % 1200 + 1200) % 1200) / 1200);
   }
 
-  root.Veena = { SR, HOP, DT, CFG, track, pitchNow, filled, segment, compare, suggestSa, speakerShare, removeTeacher, oneString, markTalam, mainRange, swaraName, median, activeRange };
+  root.Veena = { SR, HOP, DT, CFG, track, pitchNow, filled, segment, compare, suggestSa, speakerShare, removeTeacher, oneString, markTalam, mainRange, swaraName, touched, median, activeRange };
 })(typeof window === 'undefined' ? globalThis : window);

@@ -9,6 +9,18 @@
 
   let kept = null;      // the one saved recording
 
+  // The small letters of a block: the other swaras in its gamaka, as many as fit. A number only where the letter alone would
+  // not tell two apart.
+  const inked = document.createElement('canvas').getContext('2d');
+  function small(s, cents, room) {
+    const all = s.touched ??= V.touched(cents.slice(s.start, s.end), s.m.centre), bare = (t) => t.replace(/[123]/, ''), same = [s.name, ...all].map(bare);
+    const words = all.map((t) => pretty(same.filter((u) => u === bare(t)).length > 1 ? t : bare(t)).toLowerCase());
+    inked.font = '500 14px "Anek Latin",system-ui'; const fits = (w) => inked.measureText(w).width <= room;
+    if (!words.length || fits(words.join(' '))) return words.join(' ');
+    for (let n = words.length - 1; n > 0; n--) { const w = words.slice(0, n).join(' ') + '…'; if (fits(w)) return w; }
+    return '';
+  }
+
   // ---- Remember the clip and settings in this browser only ----
   const store = (mode, fn) => new Promise((ok) => {
     try {
@@ -408,7 +420,10 @@
       b.hidden = off(s); b.dataset.i = i; b.style.left = (s.start * DT - t0) / (t1 - t0) * 100 + '%'; b.style.width = (s.end - s.start) * DT / (t1 - t0) * 100 + '%';
       b.className = (r ? (bad ? 'bad' : 'ok') : '');
       b.append(pretty(s.name));
-      if (bad && (s.end - s.start) * DT / (t1 - t0) * $('wide').clientWidth > 58) { const m = document.createElement('small'); m.textContent = SHORT[r.issues[0][0]]; b.append(m); }
+      // Main swara, its small letters, and after a try what went wrong. In a wide box the letters go beside the swara.
+      const w = (s.end - s.start) * DT / (t1 - t0) * $('wide').clientWidth, el = (c, t) => { const m = document.createElement('small'); m.className = c; m.textContent = t; return m; }, beside = bad && w > 58 && small(s, S.cents, w - 40), under = !(bad && w > 58) && small(s, S.cents, w - 6);
+      if (beside) { const line = document.createElement('span'); line.append(b.firstChild, el('touch', ' ' + beside)); b.append(line); } else if (under) b.append(el('touch', under));
+      if (bad && w > 58) b.append(el('', SHORT[r.issues[0][0]]));
       b.onclick = () => { if (!S.stale) choose(i, i); };
       return b;
     }));
@@ -753,7 +768,7 @@
   }
   function drawPart() {
     const p = R.part, cv = $('rec-chart'), box = $('rec-wide'); if (!p || !box.clientWidth) return;
-    cv.style.width = Math.max(box.clientWidth, p.dur * 60, p.segs.length * 40) + 'px';
+    cv.style.width = Math.max(box.clientWidth, p.dur * 90, p.segs.length * 44) + 'px';
     const [g, w, full] = fit(cv), h = full - 54, X = (t) => t / p.dur * w, t = R.state === 'rec' ? null : partTake(), seen = p.segs.filter((s) => !off(s)), real = seen.filter((s) => !s.far), used = (real.length ? real : p.segs).flatMap((s) => [s.m.centre, ...s.m.pulls]);
     const gap = Math.max(0, 700 - (Math.max(...used) - Math.min(...used))) / 2 + 120, lo = Math.min(...used) - gap, hi = Math.max(...used) + gap, Y = (c) => Math.max(3, Math.min(h - 3, (hi - c) / (hi - lo) * h)), marks = new Set(used.map((c) => Math.round(c / 100) * 100)), guides = [...marks].sort((a, b) => b - a);
     lines(g, w, guides, marks, Y);
@@ -765,7 +780,9 @@
     p.segs.forEach((s, i) => {
       if (off(s)) return; const x = X(s.start * DT), wide = X(s.end * DT) - x, r = t?.results[i], bad = r?.issues.length;
       g.strokeStyle = !r ? '#5f9c70' : bad ? '#ffa53d' : '#7ddcff'; g.lineWidth = bad ? 2 : 1.5; g.setLineDash(bad ? [5, 4] : []); g.beginPath(); g.roundRect(x + 1, h + 8, Math.max(2, wide - 2), 42, 9); g.stroke(); g.setLineDash([]);
-      const word = pretty(s.name); if (g.measureText(word).width < wide - 2) { g.fillStyle = '#fff'; g.fillText(word, x + wide / 2, h + 30); }
+      const word = pretty(s.name); const more = small(s, p.cents, wide - 6);
+      if (g.measureText(word).width < wide - 2) { g.fillStyle = '#fff'; g.fillText(word, x + wide / 2, h + (more ? 22 : 30)); }
+      if (more) { g.save(); g.font = '500 14px "Anek Latin",system-ui'; g.fillStyle = '#f0cdd6'; g.fillText(more, x + wide / 2, h + 40); g.restore(); }
     });
     if (R.head !== null) { const x = X(R.head); g.fillStyle = '#fff'; g.fillRect(x - 1, 0, 2, full); if (x < box.scrollLeft + 20 || x > box.scrollLeft + box.clientWidth - 30) box.scrollLeft = x - 40; }
     g.save(); g.translate(box.scrollLeft, 0); names(g, guides, marks, Y); g.restore();

@@ -17,9 +17,9 @@ async function open(mic) {
   return p;
 }
 const parts = [async () => {
-  const p = await open(); await p.goto0(); await p.add('Clear.wav', clear); const a = await p.start(), names = await p.$$eval('#names button', (x) => x.map((e) => e.textContent).join(' '));
+  const p = await open(); await p.goto0(); await p.add('Clear.wav', clear); const a = await p.start(), names = await p.$$eval('#names button', (x) => x.map((e) => e.firstChild.textContent).join(' '));
   await p.evaluate(() => { blobs.length = 0; }); await p.on1(); const bpm = +(await p.textContent('#beat')); check(Math.abs(bpm - 70) < 5, 'one tap finds the beat: ' + bpm);
-  const b = await p.start(), same = await p.$$eval('#names button', (x) => x.map((e) => e.textContent).join(' ')); check(Math.abs(b[0] - a[0]) < 2.5 && same.split(' ').filter((n) => names.split(' ').includes(n)).length >= same.split(' ').length - 1, `it stays at the same place: ${a} to ${b}, ${names} to ${same}`); if (shots) await p.screenshot({ path: `${shots}/beat_on.png` });
+  const b = await p.start(), same = await p.$$eval('#names button', (x) => x.map((e) => e.firstChild.textContent).join(' ')); check(Math.abs(b[0] - a[0]) < 2.5 && same.split(' ').filter((n) => names.split(' ').includes(n)).length >= same.split(' ').length - 1, `it stays at the same place: ${a} to ${b}, ${names} to ${same}`); if (shots) await p.screenshot({ path: `${shots}/beat_on.png` });
   // The whole song with clicks: they are there, evenly spaced, stronger every 8.
   const gaps = await p.evaluate(async () => {
     const big = blobs.reduce((m, x) => (x.size > m.size ? x : m)), d = (await new OfflineAudioContext(1, 1, 32000).decodeAudioData(await big.arrayBuffer())).getChannelData(0), k = [Beat.click(32000, false), Beat.click(32000, true)].map((c) => c.subarray(0, 300)), at = [];
